@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import com.yogesh.jarvis.JarvisMiniListenActivity
 import com.yogesh.jarvis.MainActivity
 import com.yogesh.jarvis.actions.PhoneController
+import com.yogesh.jarvis.actions.WhatsAppController
 import com.yogesh.jarvis.ai.BrainResponse
 import com.yogesh.jarvis.ai.GeminiBrain
 import java.util.Locale
@@ -52,12 +53,14 @@ class JarvisOverlayService : Service() {
     private var isTtsReady = false
 
     private lateinit var phoneController: PhoneController
+    private lateinit var whatsAppController: WhatsAppController
     private lateinit var geminiBrain: GeminiBrain
     private lateinit var audioManager: AudioManager
     private var focusRequest: AudioFocusRequest? = null
 
     private var isTakingCommand = false
     private var isDestroyed = false
+    private var shownBgErrorToast = false
     private val bgHistory = mutableListOf<Pair<String, String>>()
 
     private val wakeWatchdog = Runnable {
@@ -75,6 +78,7 @@ class JarvisOverlayService : Service() {
         const val ACTION_SET_WAKE = "com.yogesh.jarvis.SET_WAKE"
         const val ACTION_BG_COMMAND = "com.yogesh.jarvis.BG_COMMAND"
         const val ACTION_RESUME_WAKE = "com.yogesh.jarvis.RESUME_WAKE"
+        const val ACTION_OPEN_MIC = "com.yogesh.jarvis.OPEN_MIC"
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -84,6 +88,7 @@ class JarvisOverlayService : Service() {
         isRunning = true
         isDestroyed = false
         phoneController = PhoneController(this)
+        whatsAppController = WhatsAppController(this)
         geminiBrain = GeminiBrain()
         audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
 
@@ -97,6 +102,9 @@ class JarvisOverlayService : Service() {
             ACTION_SET_WAKE -> {
                 val enable = intent.getBooleanExtra("ENABLE", false)
                 setWakeModeEnabled(enable)
+            }
+            ACTION_OPEN_MIC -> {
+                launchTransparentMiniMic()
             }
             ACTION_BG_COMMAND -> {
                 isTakingCommand = false
@@ -210,11 +218,12 @@ class JarvisOverlayService : Service() {
 
     private fun setWakeModeEnabled(enable: Boolean) {
         isWakeMode = enable
+        shownBgErrorToast = false
         mainHandler.removeCallbacksAndMessages(null)
         if (enable) {
             isTakingCommand = false
             updateBubbleVisual("WAKE")
-            speakBg("Hey Jarvis mode active hai.", "REPLY")
+            speakBg("Hey Jarvis active hai. Kisi bhi screen par 2 baar Volume Down dabakar bhi bol sakte ho.", "REPLY")
         } else {
             isTakingCommand = false
             stopRecognizer()
@@ -244,7 +253,7 @@ class JarvisOverlayService : Service() {
 
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("J.A.R.V.I.S Background Active")
-            .setContentText("1 Tap Bubble = Mini Mic | Long Press = Full HUD")
+            .setContentText("Tap Bubble ya 2x Volume Down = Mini Mic")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(pi)
             .setOngoing(true)
@@ -358,7 +367,6 @@ class JarvisOverlayService : Service() {
                             }
                             startActivity(intent)
                         } else {
-                            // 1 Tap -> Open Transparent Top Mini-Mic Pill (Zero Freeze, No Full UI!)
                             launchTransparentMiniMic()
                         }
                     }
@@ -434,11 +442,19 @@ class JarvisOverlayService : Service() {
                         override fun onEndOfSpeech() {}
                         override fun onError(error: Int) {
                             mainHandler.removeCallbacks(wakeWatchdog)
+                            if (!shownBgErrorToast && error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                                shownBgErrorToast = true
+                                Toast.makeText(
+                                    applicationContext,
+                                    "Android BG Mic Error $error — 2x Volume Down use karo!",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                             if (isWakeMode && !isTakingCommand) {
                                 val delay = when (error) {
                                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1500L
-                                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> 2500L
-                                    else -> 700L
+                                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> 3000L
+                                    else -> 800L
                                 }
                                 scheduleWakeListening(delay)
                             }
@@ -451,14 +467,11 @@ class JarvisOverlayService : Service() {
                             val extractedCmd = extractCommandAfterWakeWord(spoken)
                             if (extractedCmd != null) {
                                 if (extractedCmd.length >= 2) {
-                                    // Direct command e.g. "Hey Jarvis next reel"
                                     processBackgroundCommand(extractedCmd)
                                 } else {
-                                    // Only "Hey Jarvis" -> Ack and open transparent mini-mic!
                                     speakBg("Haan Yogesh", "WAKE_ACK")
                                 }
                             } else {
-                                // Ignore Reel/video audio
                                 if (isWakeMode && !isTakingCommand) scheduleWakeListening(500L)
                             }
                         }
@@ -546,6 +559,21 @@ class JarvisOverlayService : Service() {
                     val app = q.replace("open", "").replace("ओपन", "").replace("kholo", "").replace("खोलो", "").trim()
                     executeBackgroundAction(BrainResponse("OPEN_APP", target = app))
                 }
+                q.contains("msg") || q.contains("message") || q.contains("मैसेज") || q.contains("whatsapp") || q.contains("व्हाट्सएप") -> {
+                    val contact = when {
+                        q.contains(" ko ") -> q.substringBefore(" ko ").trim().split(" ").lastOrNull() ?: ""
+                        q.contains(" को ") -> q.substringBefore(" को ").trim().split(" ").lastOrNull() ?: ""
+                        else -> ""
+                    }
+                    val msg = when {
+                        q.contains("karo ") -> q.substringAfter("karo ").trim()
+                        q.contains("करो ") -> q.substringAfter("करो ").trim()
+                        q.contains("bhejo ") -> q.substringAfter("bhejo ").trim()
+                        q.contains("भेजो ") -> q.substringAfter("भेजो ").trim()
+                        else -> "Hello"
+                    }
+                    executeBackgroundAction(BrainResponse("WHATSAPP_TEXT", target = contact, message = msg))
+                }
                 else -> speakBg("Full smart control ke liye app mein API key daal do.")
             }
             return
@@ -622,16 +650,42 @@ class JarvisOverlayService : Service() {
             "SETTINGS_BLUETOOTH" -> speakBg(phoneController.openSettings("BLUETOOTH"))
             "SETTINGS_GENERAL" -> speakBg(phoneController.openSettings("GENERAL"))
             "WHATSAPP_TEXT" -> {
-                resetToStandby()
-                val intent = Intent(this, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    putExtra("BG_WHATSAPP_CONTACT", res.target)
-                    putExtra("BG_WHATSAPP_MSG", res.message)
+                val targetName = res.target.trim()
+                val msgText = res.message.ifBlank { "Hello" }
+
+                // Step 1: First try DIRECTLY on the currently open WhatsApp screen (works for Hidden/Locked chats!)
+                if (hands != null && targetName.isNotBlank()) {
+                    mainHandler.postDelayed({
+                        hands.openChatAndTypeOnScreen(targetName, msgText) { handledOnScreen, statusMsg ->
+                            if (handledOnScreen) {
+                                speakBg(statusMsg)
+                            } else {
+                                // Step 2: Not visible on screen -> fallback to Phone Contacts confirmation
+                                fallbackToContactsWhatsApp(targetName, msgText)
+                            }
+                        }
+                    }, 350L)
+                } else {
+                    fallbackToContactsWhatsApp(targetName, msgText)
                 }
-                startActivity(intent)
             }
             else -> speakBg(res.reply.ifBlank { "Samajh gaya Yogesh." })
         }
+    }
+
+    private fun fallbackToContactsWhatsApp(targetName: String, msgText: String) {
+        val matches = try { whatsAppController.findContacts(targetName) } catch (_: Exception) { emptyList() }
+        if (matches.isEmpty()) {
+            speakBg("Khuli screen par aur Contacts dono mein $targetName nahi mila.")
+            return
+        }
+        resetToStandby()
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("BG_WHATSAPP_CONTACT", targetName)
+            putExtra("BG_WHATSAPP_MSG", msgText)
+        }
+        startActivity(intent)
     }
 
     override fun onDestroy() {
