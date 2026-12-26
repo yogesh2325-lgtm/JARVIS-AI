@@ -420,6 +420,7 @@ class JarvisOverlayService : Service() {
         }
 
         bubbleContainer = container; bubbleAvatarView = avatarImg; bubbleTextView = labelView
+        if (!getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE).getBoolean("show_floating_bubble", false)) { container.visibility = View.GONE }
         windowManager?.addView(container, params)
         refreshBubbleAvatarAndTheme()
     }

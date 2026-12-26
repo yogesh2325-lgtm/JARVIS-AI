@@ -154,6 +154,8 @@ fun JarvisMainScreen(
     var showVisionDialog by remember { mutableStateOf(false) }
     var showMemoryDialog by remember { mutableStateOf(false) }
     var showStudioDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    var volTriggerOn by remember { mutableStateOf(context.getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE).getBoolean("vol_double_click_enabled", true)) }
     var visionPrompt by remember { mutableStateOf("") }
 
     var jarvisState by remember { mutableStateOf("IDLE") }
@@ -199,6 +201,7 @@ fun JarvisMainScreen(
 
     fun notifyBubbleThemeRefresh() {
         if (JarvisOverlayService.isRunning) {
+        context.getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE).edit().putBoolean("show_floating_bubble", false).apply()
             val svc = Intent(context, JarvisOverlayService::class.java).apply {
                 action = JarvisOverlayService.ACTION_REFRESH_THEME
             }
@@ -267,6 +270,7 @@ fun JarvisMainScreen(
             pendingCallNumberLabel = number to label
             callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
         } else {
+        context.getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE).edit().putBoolean("show_floating_bubble", true).apply()
             reply(phoneController.callPhoneNumber(number, label))
         }
     }
@@ -660,6 +664,44 @@ fun JarvisMainScreen(
         )
     }
 
+    if (showSettingsDialog) {
+        AlertDialog(
+            onDismissRequest = { showSettingsDialog = false },
+            title = { Text("⚙ JARVIS Control Center", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { toggleBackgroundBubble() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (bgBubbleOn) "Floating Bubble: ON (Tap to Hide)" else "Floating Bubble: OFF (Hidden)")
+                    }
+                    Button(onClick = {
+                        volTriggerOn = !volTriggerOn
+                        context.getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE).edit().putBoolean("vol_double_click_enabled", volTriggerOn).apply()
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (volTriggerOn) "Vol-Down Double Click: ON" else "Vol-Down Double Click: OFF")
+                    }
+                    Button(onClick = { toggleHandsFreeWake() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (wakeModeOn) "Hey Jarvis Wake: ON" else "Hey Jarvis Wake: OFF")
+                    }
+                    Button(onClick = { showSettingsDialog = false; showStudioDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Vision Agent & Studio Settings")
+                    }
+                    Button(onClick = { showSettingsDialog = false; showThemeDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Theme & Anime Icon")
+                    }
+                    Button(onClick = { showSettingsDialog = false; showApiDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Gemini API Key / Brain")
+                    }
+                    Button(onClick = { showSettingsDialog = false; openAccessibilitySettings() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (handsReady) "Autonomous Hands: ON" else "Autonomous Hands: OFF (Enable)")
+                    }
+                    Button(onClick = { toggleNotificationReader() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (notifReaderOn) "Notification Reader: ON" else "Notification Reader: OFF")
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSettingsDialog = false }) { Text("CLOSE") } }
+        )
+    }
     if (showStudioDialog) {
         AlertDialog(
             onDismissRequest = { showStudioDialog = false },
@@ -963,6 +1005,7 @@ fun JarvisMainScreen(
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 item { HudChip(if (wakeModeOn) "HEY JARVIS: ON" else "HEY JARVIS: OFF", wakeModeOn, pColor, aColor) { toggleHandsFreeWake() } }
+                item { HudChip("⚙ SETTINGS", true, pColor, aColor) { showSettingsDialog = true } }
                 item { HudChip("THEME / ICON", true, pColor, aColor) { showThemeDialog = true } }
                 item { HudChip("STUDIO", visionAgentOn, pColor, aColor) { showStudioDialog = true } }
                 item { HudChip("VISION EYE", true, pColor, aColor) { showVisionDialog = true } }
