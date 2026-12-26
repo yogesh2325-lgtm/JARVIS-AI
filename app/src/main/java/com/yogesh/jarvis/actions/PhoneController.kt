@@ -5,10 +5,12 @@ import android.content.Intent
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
+import android.net.Uri
 import android.os.BatteryManager
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.Settings
+import java.net.URLEncoder
 
 class PhoneController(private val context: Context) {
 
@@ -57,7 +59,7 @@ class PhoneController(private val context: Context) {
         val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         val charging = bm.isCharging
         val status = if (charging) "aur phone charge ho raha hai" else "aur charger connected nahi hai"
-        return "Abhi battery $level percent hai, $status."
+        return "Abhi battery $level percent hai,$status."
     }
 
     fun openCamera(): String {
@@ -115,6 +117,30 @@ class PhoneController(private val context: Context) {
             "Alarm khol raha hoon."
         } catch (e: Exception) {
             "Alarm app nahi khul paya."
+        }
+    }
+
+    fun searchInChrome(query: String): String {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return openAppByName("chrome")
+        return try {
+            val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
+            val url = "https://www.google.com/search?q=$encoded"
+            val chromeIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                setPackage("com.android.chrome")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(chromeIntent)
+            } catch (_: Exception) {
+                val fallback = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+            }
+            "Chrome par $cleanQuery search kar raha hoon."
+        } catch (e: Exception) {
+            "Chrome par search nahi ho paya."
         }
     }
 

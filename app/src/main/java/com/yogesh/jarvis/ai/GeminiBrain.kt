@@ -30,15 +30,16 @@ class GeminiBrain {
 
         Available actions:
         - "CHAT": general baat, teaching (Class 10 Science/Maths/SST), coding, game ideas, advice.
+        - "SEARCH_CHROME": Chrome/Google par kuch bhi search karne ke liye (target = exact search query jo user ne bola).
         - "FLASHLIGHT_ON" / "FLASHLIGHT_OFF"
         - "BATTERY"
         - "VOLUME_UP" / "VOLUME_DOWN" / "VOLUME_MUTE"
         - "OPEN_APP": target = English app name (e.g. "YouTube", "Instagram", "WhatsApp", "Chrome"). Hindi app names ko English mein badlo.
-        - "WHATSAPP_TEXT": target = contact name in English letters (e.g. "पापा" -> "Papa", "मम्मी" -> "Mummy", "राहुल" -> "Rahul"), message = message text.
+        - "WHATSAPP_TEXT": target = contact name in English letters (e.g. "पापा" -> "Papa", "मम्मी" -> "Mummy", "वंश" -> "Vansh"), message = message text.
         - "WHATSAPP_MEDIA": target = "image" or "video".
         - "SCROLL_NEXT": agla reel / short / video scroll karne ke liye.
         - "SCROLL_PREV": pichhla reel / short scroll karne ke liye.
-        - "AUTO_SCROLL_START": target = seconds as string (default "12"), reels/shorts apne aap scroll karne ke liye.
+        - "AUTO_SCROLL_START": target = seconds as string (default "10"), reels/shorts apne aap scroll karne ke liye.
         - "AUTO_SCROLL_STOP": auto-scroll band karne ke liye.
         - "TAP_TEXT": target = screen par dikh raha button text (e.g. "Like", "Send", "Skip").
         - "NAV_BACK" / "NAV_HOME" / "NAV_NOTIFICATIONS" / "LOCK_SCREEN"
@@ -117,11 +118,26 @@ class GeminiBrain {
             }
         )
 
+        val safetySettings = JSONArray().apply {
+            listOf(
+                "HARM_CATEGORY_HARASSMENT",
+                "HARM_CATEGORY_HATE_SPEECH",
+                "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+                "HARM_CATEGORY_DANGEROUS_CONTENT"
+            ).forEach { cat ->
+                put(JSONObject().apply {
+                    put("category", cat)
+                    put("threshold", "BLOCK_NONE")
+                })
+            }
+        }
+
         val body = JSONObject().apply {
             put("systemInstruction", JSONObject().apply {
                 put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
             })
             put("contents", contents)
+            put("safetySettings", safetySettings)
             put("generationConfig", JSONObject().apply {
                 put("temperature", 0.7)
                 put("responseMimeType", "application/json")
@@ -136,22 +152,26 @@ class GeminiBrain {
         conn.disconnect()
 
         if (code !in 200..299) {
-            if (code == 404) return null // try next model
+            if (code == 404) return null
             throw Exception("HTTP $code")
         }
 
         val root = JSONObject(responseStr)
-        val rawText = root.getJSONArray("candidates")
-            .getJSONObject(0)
-            .getJSONObject("content")
-            .getJSONArray("parts")
-            .getJSONObject(0)
-            .getString("text")
-            .trim()
-            .removePrefix("```json")
-            .removePrefix("```")
-            .removeSuffix("```")
-            .trim()
+        val rawText = root.optJSONArray("candidates")
+            ?.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts")
+            ?.optJSONObject(0)
+            ?.optString("text", "")
+            ?.trim()
+            ?.removePrefix("```json")
+            ?.removePrefix("```")
+            ?.removeSuffix("```")
+            ?.trim() ?: ""
+
+        if (rawText.isBlank()) {
+            return BrainResponse(action = "SEARCH_CHROME", target = userText)
+        }
 
         return try {
             val parsed = JSONObject(rawText)
