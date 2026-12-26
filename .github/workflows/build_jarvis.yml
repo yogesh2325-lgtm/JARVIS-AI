@@ -25,27 +25,29 @@ jobs:
 
       - name: Build APK
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          JARVIS_KEYSTORE_B64: ${{ secrets.JARVIS_KEYSTORE_B64 }}
         run: |
-          if [ -f "./gradlew" ]; then
-            chmod +x gradlew
-            GRADLE_CMD="./gradlew"
-          else
-            GRADLE_CMD="gradle"
+          if [ -n "$JARVIS_KEYSTORE_B64" ]; then
+            mkdir -p "$HOME/.android"
+            echo "$JARVIS_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$GITHUB_WORKSPACE/debug.p12"
+            rm -f "$HOME/.android/debug.keystore"
+            keytool -importkeystore \
+              -srckeystore "$GITHUB_WORKSPACE/debug.p12" \
+              -srcstoretype PKCS12 \
+              -srcstorepass android \
+              -destkeystore "$HOME/.android/debug.keystore" \
+              -deststoretype JKS \
+              -deststorepass android \
+              -destkeypass android \
+              -noprompt
+            echo "PERMANENT KEYSTORE LOADED!"
           fi
 
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/jarvis-release.jks"
-            $GRADLE_CMD assembleRelease \
-              -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/jarvis-release.jks" \
-              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
-              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+          if [ -f "./gradlew" ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug
           else
-            $GRADLE_CMD assembleDebug
+            gradle assembleDebug
           fi
 
       - name: Upload APK
