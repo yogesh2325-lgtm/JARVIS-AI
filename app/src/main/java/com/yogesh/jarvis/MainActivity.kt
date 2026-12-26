@@ -459,7 +459,7 @@ fun JarvisMainScreen(
                     phoneController.openAppByName(res.message)
                     hands.startAutoScroll(secs, 3500L)
                 } else {
-                    reply("Auto-reel chalu! Har $secs second mein swipe hoga.")
+                    reply("Smart Auto-Reel ON! Reel ya Short puri hote hi khud scroll hoga.")
                     hands.startAutoScroll(secs, 2200L)
                     activity?.moveTaskToBack(true)
                 }

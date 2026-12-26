@@ -28,6 +28,14 @@ class JarvisHandsService : AccessibilityService() {
     private var singleVolRunnable: Runnable? = null
     private var holdVolRunnable: Runnable? = null
 
+    // Smart Reel/Short End-Detection State
+    private var reelStartTimeMs = 0L
+    private var lastSwipeTimeMs = 0L
+    private var peakProgress = 0f
+    private var sawProgressOnThisReel = false
+    private var lastProgressSeen = -1f
+    private var lastActiveReelPkg = ""
+
     @Volatile
     private var lastExternalAppPackage: String = ""
 
@@ -36,6 +44,12 @@ class JarvisHandsService : AccessibilityService() {
         var isConnected by mutableStateOf(false)
         var isAutoScrolling by mutableStateOf(false)
         var onAutoScrollChanged: ((Boolean) -> Unit)? = null
+
+        private val REEL_APPS = listOf(
+            "instagram", "youtube", "snapchat", "facebook", "moj", "josh", "sharechat", "tiktok"
+        )
+        private val TIME_RATIO_REGEX = Regex("""(\d+):(\d+)\s*/\s*(\d+):(\d+)""")
+        private val SECONDS_OF_REGEX = Regex("""(\d+)\s*seconds?\s*of\s*(\d+)\s*seconds?""", RegexOption.IGNORE_CASE)
     }
 
     override fun onServiceConnected() {
@@ -75,6 +89,76 @@ class JarvisHandsService : AccessibilityService() {
     }
 
     fun isWhatsAppOpen(): Boolean = getCurrentAppPackage().lowercase().contains("whatsapp")
+
+    private fun isReelOrShortAppOpen(): Boolean {
+        val pkg = rootInActiveWindow?.packageName?.toString()?.lowercase() ?: return false
+        return REEL_APPS.any { pkg.contains(it) }
+    }
+
+    /**
+     * Reads video progress (0.0..1.0) from YouTube Shorts / Instagram Reels SeekBar, ProgressBar, or time label if exposed.
+     */
+    private fun readActiveVideoProgress(root: AccessibilityNodeInfo?): Float? {
+        if (root == null) return null
+        val screenH = resources.displayMetrics.heightPixels
+        var foundRatio: Float? = null
+
+        fun walk(node: AccessibilityNodeInfo?) {
+            if (node == null || foundRatio != null) return
+            try {
+                // 1. Check RangeInfo (SeekBar / ProgressBar)
+                val range = node.rangeInfo
+                if (range != null && range.max > range.min) {
+                    val rect = Rect()
+                    node.getBoundsInScreen(rect)
+                    // Video scrubbers sit in the lower half of the screen
+                    if (rect.bottom > (screenH * 0.45f) && range.max >= 1f) {
+                        val ratio = ((range.current - range.min) / (range.max - range.min)).coerceIn(0f, 1f)
+                        foundRatio = ratio
+                        return
+                    }
+                }
+
+                // 2. Check time labels like "0:14 / 0:15" or "14 seconds of 15 seconds"
+                val text = node.text?.toString() ?: ""
+                val desc = node.contentDescription?.toString() ?: ""
+                val combined = "$text $desc"
+                if (combined.length in 5..80) {
+                    TIME_RATIO_REGEX.find(combined)?.let { m ->
+                        val curSec = (m.groupValues[1].toIntOrNull() ?: 0) * 60 + (m.groupValues[2].toIntOrNull() ?: 0)
+                        val totSec = (m.groupValues[3].toIntOrNull() ?: 0) * 60 + (m.groupValues[4].toIntOrNull() ?: 0)
+                        if (totSec in 3..180) {
+                            foundRatio = (curSec.toFloat() / totSec.toFloat()).coerceIn(0f, 1f)
+                            return
+                        }
+                    }
+                    SECONDS_OF_REGEX.find(combined)?.let { m ->
+                        val curSec = m.groupValues[1].toIntOrNull() ?: 0
+                        val totSec = m.groupValues[2].toIntOrNull() ?: 0
+                        if (totSec in 3..180) {
+                            foundRatio = (curSec.toFloat() / totSec.toFloat()).coerceIn(0f, 1f)
+                            return
+                        }
+                    }
+                }
+
+                for (i in 0 until node.childCount) {
+                    walk(node.getChild(i))
+                    if (foundRatio != null) return
+                }
+            } catch (_: Exception) {}
+        }
+
+        walk(root)
+        return foundRatio
+    }
+
+    private fun resetReelTracking(now: Long) {
+        reelStartTimeMs = now
+        peakProgress = 0f
+        sawProgressOnThisReel = false
+        lastProgressSeen = -1f
+    }
 
     fun captureScreenText(): String {
         val root = rootInActiveWindow ?: return ""
@@ -177,21 +261,85 @@ class JarvisHandsService : AccessibilityService() {
     fun scrollNextReel() = performSwipe(0.76f, 0.20f)
     fun scrollPrevReel() = performSwipe(0.24f, 0.78f)
 
-    fun startAutoScroll(intervalSeconds: Int = 10, initialDelayMs: Long = 2000L) {
+    /**
+     * Smart Reel/Short Auto-Scroll:
+     * - Active ONLY inside Instagram/YouTube/Reels apps (pauses automatically on Home/WhatsApp).
+     * - Watches live playback progress bar & time text; scrolls the instant reel reaches >=94% or loops back to start.
+     * - Falls back cleanly to fallbackIntervalSeconds if the app hides its progress bar from Android Accessibility.
+     */
+    fun startAutoScroll(intervalSeconds: Int = 15, initialDelayMs: Long = 2000L) {
         handler.post {
             stopAutoScrollInternal()
-            val safeInterval = intervalSeconds.coerceIn(3, 60) * 1000L
+            val fallbackMs = intervalSeconds.coerceIn(4, 90) * 1000L
+            val now0 = System.currentTimeMillis()
+            resetReelTracking(now0)
+            lastSwipeTimeMs = now0
+            lastActiveReelPkg = ""
             isAutoScrolling = true
             onAutoScrollChanged?.invoke(true)
-            val runnable = object : Runnable {
+
+            val monitor = object : Runnable {
                 override fun run() {
                     if (!isAutoScrolling) return
-                    scrollNextReel()
-                    handler.postDelayed(this, safeInterval)
+                    val now = System.currentTimeMillis()
+
+                    // Guard: Only auto-scroll when a Reels/Shorts app is actually open!
+                    if (!isReelOrShortAppOpen()) {
+                        resetReelTracking(now)
+                        lastActiveReelPkg = ""
+                        handler.postDelayed(this, 800L)
+                        return
+                    }
+
+                    val curPkg = rootInActiveWindow?.packageName?.toString() ?: ""
+                    if (curPkg != lastActiveReelPkg) {
+                        lastActiveReelPkg = curPkg
+                        resetReelTracking(now)
+                    }
+
+                    val elapsed = now - reelStartTimeMs
+                    val sinceLastSwipe = now - lastSwipeTimeMs
+                    val progress = readActiveVideoProgress(rootInActiveWindow)
+
+                    var shouldScroll = false
+
+                    if (progress != null) {
+                        sawProgressOnThisReel = true
+                        if (progress > peakProgress) peakProgress = progress
+
+                        // Case 1: Reel/Short reached 94%+ completion
+                        if (progress >= 0.94f && elapsed >= 2500L && sinceLastSwipe >= 3000L) {
+                            shouldScroll = true
+                        }
+                        // Case 2: Reel/Short just finished and looped back to beginning
+                        else if (peakProgress >= 0.72f && progress <= 0.18f && elapsed >= 3000L && sinceLastSwipe >= 3000L) {
+                            shouldScroll = true
+                        }
+                        // Safety cap: if progress bar stayed completely frozen for > fallbackMs + 6s
+                        else if (progress == lastProgressSeen && elapsed >= (fallbackMs + 6000L) && sinceLastSwipe >= 3500L) {
+                            shouldScroll = true
+                        }
+                        lastProgressSeen = progress
+                    } else {
+                        // Fallback when app hides progress bar from Accessibility
+                        if (!sawProgressOnThisReel && elapsed >= fallbackMs && sinceLastSwipe >= 3500L) {
+                            shouldScroll = true
+                        }
+                    }
+
+                    if (shouldScroll) {
+                        scrollNextReel()
+                        lastSwipeTimeMs = now
+                        resetReelTracking(now + 800L)
+                        handler.postDelayed(this, 1400L)
+                    } else {
+                        handler.postDelayed(this, 500L)
+                    }
                 }
             }
-            autoScrollRunnable = runnable
-            handler.postDelayed(runnable, initialDelayMs)
+
+            autoScrollRunnable = monitor
+            handler.postDelayed(monitor, initialDelayMs)
         }
     }
 
@@ -470,7 +618,6 @@ class JarvisHandsService : AccessibilityService() {
                 }
             }
 
-            // Case 1: Already inside the target chat
             val msgBox = findWhatsAppMessageBox(root)
             val headerMatch = findFuzzyChatNode(root, variants, 0, (screenH * 0.22f).toInt())
             if (msgBox != null && headerMatch != null) {
@@ -478,7 +625,6 @@ class JarvisHandsService : AccessibilityService() {
                 return@post
             }
 
-            // Case 2: Chat visible in open list / hidden chat list
             val chatRowNode = findFuzzyChatNode(root, variants, (screenH * 0.14f).toInt(), (screenH * 0.92f).toInt())
             if (chatRowNode != null && clickNodeOrParent(chatRowNode)) {
                 handler.postDelayed({
@@ -489,7 +635,6 @@ class JarvisHandsService : AccessibilityService() {
                 return@post
             }
 
-            // Case 3: Inside WhatsApp -> search automatically
             if (isWhatsAppOpen()) {
                 val searchTrigger = findWhatsAppSearchTrigger(root)
                 if (searchTrigger != null && clickNodeOrParent(searchTrigger)) {
