@@ -3,6 +3,8 @@ package com.yogesh.jarvis.voice
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -19,104 +21,144 @@ class JarvisVoiceManager(
     private val onFinalResult: (String) -> Unit,
     private val onError: (String) -> Unit
 ) {
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
 
     init {
-        tts = TextToSpeech(context) { status ->
+        tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                val hiLocale = Locale("hi", "IN")
-                val res = tts?.setLanguage(hiLocale)
-                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts?.setLanguage(Locale("en", "IN"))
-                }
-                tts?.setSpeechRate(1.0f)
-                tts?.setPitch(0.95f)
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) = onSpeakingStateChanged(true)
-                    override fun onDone(utteranceId: String?) = onSpeakingStateChanged(false)
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) = onSpeakingStateChanged(false)
-                })
-                isTtsReady = true
+                try {
+                    val hiLocale = Locale("hi", "IN")
+                    val res = tts?.setLanguage(hiLocale)
+                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        tts?.setLanguage(Locale("en", "IN"))
+                    }
+                    tts?.setSpeechRate(1.0f)
+                    tts?.setPitch(0.95f)
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            mainHandler.post { onSpeakingStateChanged(true) }
+                        }
+                        override fun onDone(utteranceId: String?) {
+                            mainHandler.post { onSpeakingStateChanged(false) }
+                        }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            mainHandler.post { onSpeakingStateChanged(false) }
+                        }
+                    })
+                    isTtsReady = true
+                } catch (_: Exception) {}
             }
         }
     }
 
     fun startListening() {
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            onError("Is phone mein Google Speech Recognition available nahi hai.")
-            return
-        }
-        stopSpeaking()
-        speechRecognizer?.destroy()
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
-            setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) = onListeningStateChanged(true)
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {
-                    val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                    onRmsChanged(normalized)
+        mainHandler.post {
+            try {
+                if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+                    onError("Is phone mein Google Speech Recognition available nahi hai.")
+                    return@post
                 }
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {
-                    onListeningStateChanged(false)
-                    onRmsChanged(0f)
+                stopSpeaking()
+                speechRecognizer?.destroy()
+                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
+                    setRecognitionListener(object : RecognitionListener {
+                        override fun onReadyForSpeech(params: Bundle?) {
+                            mainHandler.post { onListeningStateChanged(true) }
+                        }
+                        override fun onBeginningOfSpeech() {}
+                        override fun onRmsChanged(rmsdB: Float) {
+                            val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                            mainHandler.post { onRmsChanged(normalized) }
+                        }
+                        override fun onBufferReceived(buffer: ByteArray?) {}
+                        override fun onEndOfSpeech() {
+                            mainHandler.post {
+                                onListeningStateChanged(false)
+                                onRmsChanged(0f)
+                            }
+                        }
+                        override fun onError(error: Int) {
+                            mainHandler.post {
+                                onListeningStateChanged(false)
+                                onRmsChanged(0f)
+                                val msg = when (error) {
+                                    SpeechRecognizer.ERROR_NO_MATCH -> "Kuch samajh nahi aaya, dobara bolo."
+                                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Aawaz nahi aayi."
+                                    SpeechRecognizer.ERROR_NETWORK -> "Internet connection check karo."
+                                    else -> "Mic error ($error). Dobara try karo."
+                                }
+                                onError(msg)
+                            }
+                        }
+                        override fun onResults(results: Bundle?) {
+                            mainHandler.post {
+                                onListeningStateChanged(false)
+                                onRmsChanged(0f)
+                                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                                if (!text.isNullOrBlank()) onFinalResult(text)
+                            }
+                        }
+                        override fun onPartialResults(partialResults: Bundle?) {
+                            val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                            if (!text.isNullOrBlank()) {
+                                mainHandler.post { onPartialResult(text) }
+                            }
+                        }
+                        override fun onEvent(eventType: Int, params: Bundle?) {}
+                    })
                 }
-                override fun onError(error: Int) {
-                    onListeningStateChanged(false)
-                    onRmsChanged(0f)
-                    val msg = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH -> "Kuch samajh nahi aaya, dobara bolo."
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Aawaz nahi aayi."
-                        SpeechRecognizer.ERROR_NETWORK -> "Internet connection check karo."
-                        else -> "Mic error ($error). Dobara try karo."
-                    }
-                    onError(msg)
-                }
-                override fun onResults(results: Bundle?) {
-                    onListeningStateChanged(false)
-                    onRmsChanged(0f)
-                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                    if (!text.isNullOrBlank()) onFinalResult(text)
-                }
-                override fun onPartialResults(partialResults: Bundle?) {
-                    val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                    if (!text.isNullOrBlank()) onPartialResult(text)
-                }
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-        }
 
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                }
+                speechRecognizer?.startListening(intent)
+            } catch (e: Exception) {
+                onListeningStateChanged(false)
+                onError("Mic start error: ${e.localizedMessage}")
+            }
         }
-        speechRecognizer?.startListening(intent)
     }
 
     fun stopListening() {
-        speechRecognizer?.stopListening()
-        onListeningStateChanged(false)
-        onRmsChanged(0f)
+        mainHandler.post {
+            try {
+                speechRecognizer?.stopListening()
+            } catch (_: Exception) {}
+            onListeningStateChanged(false)
+            onRmsChanged(0f)
+        }
     }
 
     fun speak(text: String) {
-        if (isTtsReady) {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_${System.currentTimeMillis()}")
+        mainHandler.post {
+            try {
+                if (isTtsReady) {
+                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_${System.currentTimeMillis()}")
+                }
+            } catch (_: Exception) {}
         }
     }
 
     fun stopSpeaking() {
-        tts?.stop()
-        onSpeakingStateChanged(false)
+        mainHandler.post {
+            try {
+                tts?.stop()
+            } catch (_: Exception) {}
+            onSpeakingStateChanged(false)
+        }
     }
 
     fun destroy() {
-        speechRecognizer?.destroy()
-        tts?.stop()
-        tts?.shutdown()
+        try {
+            speechRecognizer?.destroy()
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {}
     }
 }
