@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -27,9 +28,11 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.TextView
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.yogesh.jarvis.JarvisMiniListenActivity
 import com.yogesh.jarvis.MainActivity
 import com.yogesh.jarvis.actions.PhoneController
 import com.yogesh.jarvis.ai.BrainResponse
@@ -54,15 +57,24 @@ class JarvisOverlayService : Service() {
     private var focusRequest: AudioFocusRequest? = null
 
     private var isTakingCommand = false
-    private var isListeningNow = false
     private var isDestroyed = false
     private val bgHistory = mutableListOf<Pair<String, String>>()
+
+    private val wakeWatchdog = Runnable {
+        if (!isDestroyed && isWakeMode && !isTakingCommand) {
+            stopRecognizer()
+            updateBubbleVisual("WAKE")
+            scheduleWakeListening(700L)
+        }
+    }
 
     companion object {
         var isRunning by mutableStateOf(false)
         var isWakeMode by mutableStateOf(false)
         const val CHANNEL_ID = "jarvis_bg_channel"
         const val ACTION_SET_WAKE = "com.yogesh.jarvis.SET_WAKE"
+        const val ACTION_BG_COMMAND = "com.yogesh.jarvis.BG_COMMAND"
+        const val ACTION_RESUME_WAKE = "com.yogesh.jarvis.RESUME_WAKE"
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -81,11 +93,32 @@ class JarvisOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_SET_WAKE) {
-            val enable = intent.getBooleanExtra("ENABLE", false)
-            setWakeModeEnabled(enable)
+        when (intent?.action) {
+            ACTION_SET_WAKE -> {
+                val enable = intent.getBooleanExtra("ENABLE", false)
+                setWakeModeEnabled(enable)
+            }
+            ACTION_BG_COMMAND -> {
+                isTakingCommand = false
+                val spoken = intent.getStringExtra("SPOKEN_TEXT")?.trim() ?: ""
+                if (spoken.isNotBlank()) {
+                    processBackgroundCommand(spoken)
+                } else {
+                    resetToStandby()
+                }
+            }
+            ACTION_RESUME_WAKE -> {
+                isTakingCommand = false
+                resetToStandby()
+            }
         }
         return START_STICKY
+    }
+
+    private fun resetToStandby() {
+        abandonMediaDuck()
+        updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
+        if (isWakeMode) scheduleWakeListening(700L)
     }
 
     private fun initTts() {
@@ -105,25 +138,16 @@ class JarvisOverlayService : Service() {
                         override fun onDone(utteranceId: String?) {
                             mainHandler.post {
                                 if (utteranceId == "WAKE_ACK") {
-                                    startCommandListening()
+                                    abandonMediaDuck()
+                                    launchTransparentMiniMic()
                                 } else {
-                                    abandonMediaPause()
-                                    if (isWakeMode) {
-                                        updateBubbleVisual("WAKE")
-                                        scheduleWakeListening(700L)
-                                    } else {
-                                        updateBubbleVisual("IDLE")
-                                    }
+                                    resetToStandby()
                                 }
                             }
                         }
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
-                            mainHandler.post {
-                                abandonMediaPause()
-                                updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
-                                if (isWakeMode) scheduleWakeListening(900L)
-                            }
+                            mainHandler.post { resetToStandby() }
                         }
                     })
                     isTtsReady = true
@@ -135,29 +159,27 @@ class JarvisOverlayService : Service() {
     private fun speakBg(text: String, utteranceId: String = "REPLY") {
         mainHandler.post {
             if (text.isBlank()) {
-                abandonMediaPause()
-                updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
-                if (isWakeMode) scheduleWakeListening(600L)
+                resetToStandby()
                 return@post
             }
             if (isTtsReady) {
-                pauseMediaForCommand()
+                duckMediaForTts()
                 tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
             } else {
-                abandonMediaPause()
-                updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
+                Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+                resetToStandby()
             }
         }
     }
 
-    private fun pauseMediaForCommand() {
+    private fun duckMediaForTts() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val attrs = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ASSISTANT)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
-                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                     .setAudioAttributes(attrs)
                     .setAcceptsDelayedFocusGain(false)
                     .build()
@@ -168,13 +190,13 @@ class JarvisOverlayService : Service() {
                 audioManager.requestAudioFocus(
                     null,
                     AudioManager.STREAM_MUSIC,
-                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
                 )
             }
         } catch (_: Exception) {}
     }
 
-    private fun abandonMediaPause() {
+    private fun abandonMediaDuck() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
@@ -190,12 +212,13 @@ class JarvisOverlayService : Service() {
         isWakeMode = enable
         mainHandler.removeCallbacksAndMessages(null)
         if (enable) {
+            isTakingCommand = false
             updateBubbleVisual("WAKE")
-            speakBg("Hands free mode on. Bas Hey Jarvis bolo.", "REPLY")
+            speakBg("Hey Jarvis mode active hai.", "REPLY")
         } else {
             isTakingCommand = false
             stopRecognizer()
-            abandonMediaPause()
+            abandonMediaDuck()
             updateBubbleVisual("IDLE")
         }
     }
@@ -221,13 +244,52 @@ class JarvisOverlayService : Service() {
 
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("J.A.R.V.I.S Background Active")
-            .setContentText("Tap bubble = Background Mic | Long press = Full HUD")
+            .setContentText("1 Tap Bubble = Mini Mic | Long Press = Full HUD")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(pi)
             .setOngoing(true)
             .build()
 
-        startForeground(101, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    101,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                startForeground(
+                    101,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(101, notification)
+            }
+        } catch (_: Exception) {
+            startForeground(101, notification)
+        }
+    }
+
+    private fun launchTransparentMiniMic() {
+        mainHandler.post {
+            mainHandler.removeCallbacks(wakeWatchdog)
+            isTakingCommand = true
+            stopRecognizer()
+            try { tts?.stop() } catch (_: Exception) {}
+            updateBubbleVisual("LISTENING")
+
+            try {
+                val intent = Intent(this, JarvisMiniListenActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
+                }
+                startActivity(intent)
+            } catch (e: Exception) {
+                isTakingCommand = false
+                resetToStandby()
+                Toast.makeText(this, "Mini mic open nahi ho paya", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun showFloatingBubble() {
@@ -291,22 +353,13 @@ class JarvisOverlayService : Service() {
                     val heldMs = System.currentTimeMillis() - downTime
                     if (dx < 16 && dy < 16) {
                         if (heldMs > 600) {
-                            // Long press -> Open Full JARVIS HUD
                             val intent = Intent(this, MainActivity::class.java).apply {
                                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
                             }
                             startActivity(intent)
                         } else {
-                            // Single tap -> Listen directly in background (NO UI popup!)
-                            if (isTakingCommand && isListeningNow) {
-                                isTakingCommand = false
-                                stopRecognizer()
-                                abandonMediaPause()
-                                updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
-                                if (isWakeMode) scheduleWakeListening(800L)
-                            } else {
-                                startCommandListening()
-                            }
+                            // 1 Tap -> Open Transparent Top Mini-Mic Pill (Zero Freeze, No Full UI!)
+                            launchTransparentMiniMic()
                         }
                     }
                     true
@@ -338,30 +391,17 @@ class JarvisOverlayService : Service() {
 
     private fun scheduleWakeListening(delayMs: Long) {
         if (isDestroyed || !isWakeMode || isTakingCommand) return
+        mainHandler.removeCallbacks(wakeWatchdog)
         mainHandler.postDelayed({
             if (!isDestroyed && isWakeMode && !isTakingCommand) {
-                startSpeechSession(commandMode = false)
+                startWakeListeningSession()
             }
         }, delayMs)
     }
 
-    private fun startCommandListening() {
-        mainHandler.post {
-            mainHandler.removeCallbacksAndMessages(null)
-            isTakingCommand = true
-            try { tts?.stop() } catch (_: Exception) {}
-            // Pause Reel / YouTube audio so phone sound doesn't interfere!
-            pauseMediaForCommand()
-            updateBubbleVisual("LISTENING")
-            mainHandler.postDelayed({
-                if (!isDestroyed) startSpeechSession(commandMode = true)
-            }, 220L)
-        }
-    }
-
     private fun stopRecognizer() {
         mainHandler.post {
-            isListeningNow = false
+            mainHandler.removeCallbacks(wakeWatchdog)
             try {
                 speechRecognizer?.cancel()
                 speechRecognizer?.destroy()
@@ -370,68 +410,56 @@ class JarvisOverlayService : Service() {
         }
     }
 
-    private fun startSpeechSession(commandMode: Boolean) {
+    private fun startWakeListeningSession() {
         mainHandler.post {
-            if (isDestroyed) return@post
+            if (isDestroyed || !isWakeMode || isTakingCommand) return@post
             try {
                 stopRecognizer()
-                if (!SpeechRecognizer.isRecognitionAvailable(this)) return@post
+                if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                    resetToStandby()
+                    return@post
+                }
 
-                isListeningNow = true
+                updateBubbleVisual("WAKE")
+                mainHandler.postDelayed(wakeWatchdog, 8500L)
+
                 speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
                     setRecognitionListener(object : RecognitionListener {
                         override fun onReadyForSpeech(params: Bundle?) {
-                            if (commandMode) updateBubbleVisual("LISTENING")
-                            else updateBubbleVisual("WAKE")
+                            updateBubbleVisual("WAKE")
                         }
                         override fun onBeginningOfSpeech() {}
                         override fun onRmsChanged(rmsdB: Float) {}
                         override fun onBufferReceived(buffer: ByteArray?) {}
-                        override fun onEndOfSpeech() {
-                            isListeningNow = false
-                        }
+                        override fun onEndOfSpeech() {}
                         override fun onError(error: Int) {
-                            isListeningNow = false
-                            if (commandMode) {
-                                isTakingCommand = false
-                                abandonMediaPause()
-                                updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
-                                if (isWakeMode) scheduleWakeListening(900L)
-                            } else if (isWakeMode) {
-                                val retryDelay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1400L else 650L
-                                scheduleWakeListening(retryDelay)
+                            mainHandler.removeCallbacks(wakeWatchdog)
+                            if (isWakeMode && !isTakingCommand) {
+                                val delay = when (error) {
+                                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1500L
+                                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> 2500L
+                                    else -> 700L
+                                }
+                                scheduleWakeListening(delay)
                             }
                         }
                         override fun onResults(results: Bundle?) {
-                            isListeningNow = false
+                            mainHandler.removeCallbacks(wakeWatchdog)
                             val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                                 ?.firstOrNull()?.trim() ?: ""
 
-                            if (commandMode) {
-                                isTakingCommand = false
-                                if (spoken.isNotBlank()) {
-                                    processBackgroundCommand(spoken)
+                            val extractedCmd = extractCommandAfterWakeWord(spoken)
+                            if (extractedCmd != null) {
+                                if (extractedCmd.length >= 2) {
+                                    // Direct command e.g. "Hey Jarvis next reel"
+                                    processBackgroundCommand(extractedCmd)
                                 } else {
-                                    abandonMediaPause()
-                                    updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
-                                    if (isWakeMode) scheduleWakeListening(700L)
+                                    // Only "Hey Jarvis" -> Ack and open transparent mini-mic!
+                                    speakBg("Haan Yogesh", "WAKE_ACK")
                                 }
                             } else {
-                                // STRICT ANTI-REEL FILTER: Ignore EVERYTHING unless exact wake word is spoken!
-                                val extractedCmd = extractCommandAfterWakeWord(spoken)
-                                if (extractedCmd != null) {
-                                    if (extractedCmd.length >= 2) {
-                                        // User said e.g. "Hey Jarvis next reel" in one sentence!
-                                        pauseMediaForCommand()
-                                        processBackgroundCommand(extractedCmd)
-                                    } else {
-                                        // User only said "Hey Jarvis" -> Pause Reel, say "Haan bolo", then listen!
-                                        speakBg("Haan Yogesh", "WAKE_ACK")
-                                    }
-                                } else {
-                                    // Probably Reel/TV/background noise -> 100% IGNORE!
-                                    if (isWakeMode) scheduleWakeListening(450L)
-                                }
+                                // Ignore Reel/video audio
+                                if (isWakeMode && !isTakingCommand) scheduleWakeListening(500L)
                             }
                         }
                         override fun onPartialResults(partialResults: Bundle?) {}
@@ -442,26 +470,19 @@ class JarvisOverlayService : Service() {
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                    putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 }
                 speechRecognizer?.startListening(intent)
             } catch (_: Exception) {
-                isListeningNow = false
-                if (commandMode) {
-                    isTakingCommand = false
-                    abandonMediaPause()
-                }
-                if (isWakeMode) scheduleWakeListening(1200L)
+                mainHandler.removeCallbacks(wakeWatchdog)
+                updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
+                if (isWakeMode && !isTakingCommand) scheduleWakeListening(1500L)
             }
         }
     }
 
-    /**
-     * Returns null if wake word is NOT found (completely ignoring Reels/video audio).
-     * Returns "" if only "Hey Jarvis" was spoken.
-     * Returns remaining command text if spoken in one breath (e.g. "Hey Jarvis next reel").
-     */
     private fun extractCommandAfterWakeWord(rawText: String): String? {
         val lower = rawText.lowercase().trim()
         if (lower.isBlank()) return null
@@ -484,7 +505,6 @@ class JarvisOverlayService : Service() {
         val apiKey = prefs.getString("gemini_api_key", "") ?: ""
         val model = prefs.getString("gemini_model", "gemini-2.5-flash") ?: "gemini-2.5-flash"
 
-        // Fast-path instant commands (no internet delay for Reels!)
         val q = spokenText.lowercase().trim()
         when {
             q.contains("auto scroll") || q.contains("ऑटो स्क्रॉल") -> {
@@ -516,7 +536,6 @@ class JarvisOverlayService : Service() {
         }
 
         if (apiKey.isBlank()) {
-            // Basic offline fallback
             when {
                 q.contains("flashlight") || q.contains("torch") || q.contains("टॉर्च") || q.contains("फ्लैशलाइट") -> {
                     val off = q.contains("off") || q.contains("band") || q.contains("ऑफ") || q.contains("बंद")
@@ -550,16 +569,12 @@ class JarvisOverlayService : Service() {
             "SCROLL_NEXT" -> {
                 if (hands == null) { speakBg("Pehle Hands permission on karo."); return }
                 hands.scrollNextReel()
-                abandonMediaPause()
-                updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
-                if (isWakeMode) scheduleWakeListening(600L)
+                resetToStandby()
             }
             "SCROLL_PREV" -> {
                 if (hands == null) { speakBg("Pehle Hands permission on karo."); return }
                 hands.scrollPrevReel()
-                abandonMediaPause()
-                updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
-                if (isWakeMode) scheduleWakeListening(600L)
+                resetToStandby()
             }
             "AUTO_SCROLL_START" -> {
                 if (hands == null) { speakBg("Pehle Hands permission on karo."); return }
@@ -575,33 +590,23 @@ class JarvisOverlayService : Service() {
                 if (hands == null) { speakBg("Pehle Hands permission on karo."); return }
                 val ok = hands.tapByText(res.target.trim())
                 if (!ok) speakBg("${res.target} button nahi mila.")
-                else {
-                    abandonMediaPause()
-                    updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
-                    if (isWakeMode) scheduleWakeListening(600L)
-                }
+                else resetToStandby()
             }
             "NAV_BACK" -> {
                 hands?.pressBack()
-                abandonMediaPause()
-                updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
-                if (isWakeMode) scheduleWakeListening(600L)
+                resetToStandby()
             }
             "NAV_HOME" -> {
                 hands?.pressHome()
-                abandonMediaPause()
-                updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
-                if (isWakeMode) scheduleWakeListening(600L)
+                resetToStandby()
             }
             "NAV_NOTIFICATIONS" -> {
                 hands?.openNotifications()
-                abandonMediaPause()
-                updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
-                if (isWakeMode) scheduleWakeListening(600L)
+                resetToStandby()
             }
             "LOCK_SCREEN" -> {
                 hands?.lockScreen()
-                abandonMediaPause()
+                resetToStandby()
             }
             "FLASHLIGHT_ON" -> speakBg(phoneController.setFlashlight(true))
             "FLASHLIGHT_OFF" -> speakBg(phoneController.setFlashlight(false))
@@ -617,8 +622,7 @@ class JarvisOverlayService : Service() {
             "SETTINGS_BLUETOOTH" -> speakBg(phoneController.openSettings("BLUETOOTH"))
             "SETTINGS_GENERAL" -> speakBg(phoneController.openSettings("GENERAL"))
             "WHATSAPP_TEXT" -> {
-                // Safety confirmation dialog ke liye MainActivity kholna zaroori hai
-                abandonMediaPause()
+                resetToStandby()
                 val intent = Intent(this, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
                     putExtra("BG_WHATSAPP_CONTACT", res.target)
@@ -636,7 +640,7 @@ class JarvisOverlayService : Service() {
         isWakeMode = false
         mainHandler.removeCallbacksAndMessages(null)
         stopRecognizer()
-        abandonMediaPause()
+        abandonMediaDuck()
         try {
             tts?.stop()
             tts?.shutdown()
