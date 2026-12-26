@@ -17,10 +17,17 @@ data class PendingWhatsAppAction(
 class WhatsAppController(private val context: Context) {
 
     fun findContacts(queryName: String): List<ContactMatch> {
-        val results = mutableListOf<ContactMatch>()
-        val cleanQuery = queryName.lowercase().trim()
+        val hindiToEng = mapOf(
+            "पापा" to "papa", "मम्मी" to "mummy", "माँ" to "maa",
+            "भैया" to "bhaiya", "भाई" to "bhai", "दीदी" to "didi"
+        )
+        var cleanQuery = queryName.lowercase().trim()
+        hindiToEng.forEach { (hi, en) ->
+            if (cleanQuery.contains(hi)) cleanQuery = en
+        }
         if (cleanQuery.isBlank()) return emptyList()
 
+        val results = mutableListOf<ContactMatch>()
         val cursor = context.contentResolver.query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
             arrayOf(
@@ -61,15 +68,15 @@ class WhatsAppController(private val context: Context) {
     fun openWhatsAppChat(action: PendingWhatsAppAction): String {
         return try {
             val encodedMsg = URLEncoder.encode(action.message, "UTF-8")
-            val url = "https://api.whatsapp.com/send?phone=${action.phoneNumber}&text=$encodedMsg"
+            val url = "[https://api.whatsapp.com/send?phone=$](https://api.whatsapp.com/send?phone=$){action.phoneNumber}&text=$encodedMsg"
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                 setPackage("com.whatsapp")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-            "${action.contactName} ki WhatsApp chat khol di hai. Send button dabao."
+            "${action.contactName} ki WhatsApp chat khol di hai. Send dabao."
         } catch (e: Exception) {
-            "WhatsApp open nahi ho paya. Check karo WhatsApp installed hai ya nahi."
+            "WhatsApp open nahi ho paya."
         }
     }
 

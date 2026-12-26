@@ -47,6 +47,11 @@ class PhoneController(private val context: Context) {
         }
     }
 
+    fun getBatteryLevel(): Int {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        return bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+    }
+
     fun getBatteryInfo(): String {
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
@@ -113,13 +118,25 @@ class PhoneController(private val context: Context) {
         }
     }
 
-    fun openAppByName(appName: String): String {
+    fun openAppByName(rawName: String): String {
+        val hindiMap = mapOf(
+            "युटुब" to "youtube", "यूट्यूब" to "youtube", "यूटुब" to "youtube",
+            "इंस्टाग्राम" to "instagram", "इंस्टा" to "instagram",
+            "व्हाट्सएप" to "whatsapp", "व्हाट्सऐप" to "whatsapp",
+            "क्रोम" to "chrome", "गूगल" to "google",
+            "टेलीग्राम" to "telegram", "स्पॉटिफाई" to "spotify",
+            "गैलरी" to "gallery", "फोटो" to "photos", "कैलकुलेटर" to "calculator"
+        )
+        var target = rawName.lowercase().trim()
+        hindiMap.forEach { (hi, en) ->
+            if (target.contains(hi)) target = en
+        }
+
         val pm = context.packageManager
         val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
         val apps = pm.queryIntentActivities(mainIntent, 0)
-        val target = appName.lowercase().trim()
 
         val match = apps.firstOrNull { info ->
             val label = info.loadLabel(pm).toString().lowercase()
@@ -133,10 +150,10 @@ class PhoneController(private val context: Context) {
                 context.startActivity(launchIntent)
                 "${match.loadLabel(pm)} khol raha hoon."
             } else {
-                "$appName open nahi ho paya."
+                "$rawName open nahi ho paya."
             }
         } else {
-            "Phone mein $appName app nahi mila."
+            "Phone mein $rawName app nahi mila."
         }
     }
 }

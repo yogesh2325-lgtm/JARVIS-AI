@@ -1,21 +1,32 @@
 package com.yogesh.jarvis
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Stop
@@ -24,9 +35,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,34 +48,68 @@ import androidx.core.content.ContextCompat
 import com.yogesh.jarvis.actions.PendingWhatsAppAction
 import com.yogesh.jarvis.actions.PhoneController
 import com.yogesh.jarvis.actions.WhatsAppController
+import com.yogesh.jarvis.ai.BrainResponse
+import com.yogesh.jarvis.ai.GeminiBrain
+import com.yogesh.jarvis.service.JarvisHandsService
+import com.yogesh.jarvis.service.JarvisOverlayService
 import com.yogesh.jarvis.ui.ArcReactorVisualizer
 import com.yogesh.jarvis.voice.JarvisVoiceManager
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class ChatMessage(val sender: String, val text: String)
 
 class MainActivity : ComponentActivity() {
+    private val autoListenTrigger = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { JarvisMainScreen() }
+        if (intent?.getBooleanExtra("AUTO_LISTEN", false) == true) {
+            autoListenTrigger.intValue++
+        }
+        setContent { JarvisMainScreen(autoListenTrigger.intValue) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("AUTO_LISTEN", false)) {
+            autoListenTrigger.intValue++
+        }
     }
 }
 
 @Composable
-fun JarvisMainScreen() {
+fun JarvisMainScreen(autoListenSignal: Int) {
     val context = LocalContext.current
+    val activity = context as? Activity
+    val prefs = remember { context.getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE) }
     val phoneController = remember { PhoneController(context) }
     val whatsAppController = remember { WhatsAppController(context) }
+    val geminiBrain = remember { GeminiBrain() }
+    val uiHandler = remember { Handler(Looper.getMainLooper()) }
+
+    var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
+    var preferredModel by remember { mutableStateOf(prefs.getString("gemini_model", "gemini-2.5-flash") ?: "gemini-2.5-flash") }
+    var showApiDialog by remember { mutableStateOf(false) }
 
     var jarvisState by remember { mutableStateOf("IDLE") }
     var rmsLevel by remember { mutableFloatStateOf(0f) }
     var liveTranscript by remember { mutableStateOf("") }
     var pendingWhatsApp by remember { mutableStateOf<PendingWhatsAppAction?>(null) }
+
+    val handsReady = JarvisHandsService.isConnected
+    val autoScrolling = JarvisHandsService.isAutoScrolling
+    val bgBubbleOn = JarvisOverlayService.isRunning
+    val batteryPct = remember { phoneController.getBatteryLevel() }
+    val timeNow = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date()) }
+
     var messages by remember {
         mutableStateOf(
             listOf(
                 ChatMessage(
                     "JARVIS",
-                    "Namaste Yogesh! Phase 3 online hai. Bolo: 'Flashlight on karo', 'Battery kitni hai', 'YouTube kholo', ya 'Papa ko WhatsApp message bhejo main ghar aa raha hoon'."
+                    "Namaste Yogesh! JARVIS ULTRA online hai. Upar 'API KEY' mein apni Gemini key daalo, 'HANDS' aur 'BUBBLE' on karo — phir main Reels scroll, WhatsApp, study aur poora phone control karunga!"
                 )
             )
         )
@@ -75,24 +123,19 @@ fun JarvisMainScreen() {
     var voiceManager by remember { mutableStateOf<JarvisVoiceManager?>(null) }
 
     fun reply(text: String) {
+        if (text.isBlank()) return
         messages = messages + ChatMessage("JARVIS", text)
         voiceManager?.speak(text)
     }
 
-    // Media picker for WhatsApp Photo/Video sharing
     var pendingMediaMime by remember { mutableStateOf("image/*") }
     val mediaPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        if (uri != null) {
-            val res = whatsAppController.shareMediaToWhatsApp(uri, pendingMediaMime)
-            reply(res)
-        } else {
-            reply("Koi file select nahi ki gayi.")
-        }
+        if (uri != null) reply(whatsAppController.shareMediaToWhatsApp(uri, pendingMediaMime))
+        else reply("Koi file select nahi ki gayi.")
     }
 
-    // Contacts permission launcher
     val contactsPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -100,125 +143,192 @@ fun JarvisMainScreen() {
         else reply("Contacts permission ke bina main contact nahi dhundh sakta.")
     }
 
-    fun handleCommand(spokenText: String) {
-        val q = spokenText.lowercase().trim()
-
-        // 1. Flashlight
-        if (q.contains("flashlight") || q.contains("torch") || q.contains("टॉर्च") || q.contains("फ्लैशलाइट")) {
-            val turnOn = q.contains("on") || q.contains("chalu") || q.contains("jala") || q.contains("ऑन") || q.contains("चालू") || q.contains("जला")
-            val turnOff = q.contains("off") || q.contains("band") || q.contains("ऑफ") || q.contains("बंद")
-            if (turnOff) { reply(phoneController.setFlashlight(false)); return }
-            if (turnOn) { reply(phoneController.setFlashlight(true)); return }
-        }
-
-        // 2. Battery
-        if (q.contains("battery") || q.contains("बैटरी")) {
-            reply(phoneController.getBatteryInfo()); return
-        }
-
-        // 3. Volume
-        if (q.contains("volume") || q.contains("वॉल्यूम") || q.contains("awaz") || q.contains("आवाज") || q.contains("mute") || q.contains("म्यूट")) {
-            when {
-                q.contains("mute") || q.contains("म्यूट") -> { reply(phoneController.adjustVolume("MUTE")); return }
-                q.contains("up") || q.contains("badha") || q.contains("बढ़ा") || q.contains("तेज") || q.contains("full") -> { reply(phoneController.adjustVolume("UP")); return }
-                q.contains("down") || q.contains("kam") || q.contains("कम") || q.contains("धीमी") -> { reply(phoneController.adjustVolume("DOWN")); return }
+    fun toggleBackgroundBubble() {
+        if (JarvisOverlayService.isRunning) {
+            context.stopService(Intent(context, JarvisOverlayService::class.java))
+            reply("Background Floating Bubble band kar diya hai.")
+        } else {
+            if (!Settings.canDrawOverlays(context)) {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${context.packageName}")
+                )
+                context.startActivity(intent)
+                reply("Pehle 'Display over other apps' allow karo, phir dobara BUBBLE dabao.")
+            } else {
+                val svc = Intent(context, JarvisOverlayService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(svc)
+                else context.startService(svc)
+                reply("Background Floating Arc Reactor on ho gaya! Ab kisi bhi app se 1-tap mein mujhe bula sakte ho.")
             }
         }
+    }
 
-        // 4. Wi-Fi / Bluetooth / Settings
-        if (q.contains("wifi") || q.contains("wi-fi") || q.contains("वाईफाई")) {
-            reply(phoneController.openSettings("WIFI")); return
+    fun openAccessibilitySettings() {
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        if (q.contains("bluetooth") || q.contains("ब्लूटूथ")) {
-            reply(phoneController.openSettings("BLUETOOTH")); return
-        }
-        if (q.contains("settings") || q.contains("सेटिंग")) {
-            reply(phoneController.openSettings("GENERAL")); return
-        }
+        context.startActivity(intent)
+        reply("Accessibility settings mein 'JARVIS Autonomous Hands' ko ON kar do — phir main Reels scroll aur tap kar paunga.")
+    }
 
-        // 5. Camera
-        if (q.contains("camera") || q.contains("कैमरा")) {
-            reply(phoneController.openCamera()); return
-        }
-
-        // 6. Timer / Alarm
-        if (q.contains("timer") || q.contains("टाइमर")) {
-            val mins = Regex("\\d+").find(q)?.value?.toIntOrNull() ?: 5
-            reply(phoneController.setTimer(mins)); return
-        }
-        if (q.contains("alarm") || q.contains("अलार्म")) {
-            reply(phoneController.openAlarmApp()); return
-        }
-
-        // 7. WhatsApp Photo / Video share
-        if ((q.contains("whatsapp") || q.contains("व्हाट्सएप")) && (q.contains("photo") || q.contains("फोटो") || q.contains("video") || q.contains("वीडियो"))) {
-            val isVideo = q.contains("video") || q.contains("वीडियो")
-            pendingMediaMime = if (isVideo) "video/*" else "image/*"
-            reply(if (isVideo) "Video select karo, main WhatsApp par attach kar dunga." else "Photo select karo, main WhatsApp par attach kar dunga.")
-            mediaPicker.launch(pendingMediaMime)
+    fun prepareWhatsAppMessage(contactName: String, msgText: String) {
+        val hasContacts = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        if (!hasContacts) {
+            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
             return
         }
-
-        // 8. WhatsApp Text Message (with Mandatory Confirmation)
-        if (q.contains("whatsapp") || q.contains("व्हाट्सएप") || q.contains("message bhejo") || q.contains("मैसेज भेजो")) {
-            val hasContacts = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
-            if (!hasContacts) {
-                contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                return
-            }
-            // Extract contact name before "ko" or "को"
-            val contactPart = q.replace("jarvis", "").replace("जार्विस", "")
-                .substringBefore(" ko ", "")
-                .substringBefore(" को ", "")
-                .trim()
-                .split(" ")
-                .lastOrNull() ?: ""
-
-            val msgPart = when {
-                q.contains("ki ") -> q.substringAfter("ki ").trim()
-                q.contains("कि ") -> q.substringAfter("कि ").trim()
-                q.contains("bhejo ") -> q.substringAfter("bhejo ").trim()
-                q.contains("भेजो ") -> q.substringAfter("भेजो ").trim()
-                else -> "Namaste!"
-            }
-
-            if (contactPart.isBlank()) {
-                reply("Kisko message bhejna hai? Aise bolo: 'Papa ko WhatsApp message bhejo ki main ghar aa raha hoon'.")
-                return
-            }
-
-            val matches = whatsAppController.findContacts(contactPart)
-            when {
-                matches.isEmpty() -> reply("Contacts mein '$contactPart' naam ka koi number nahi mila.")
-                matches.size == 1 -> {
-                    val m = matches.first()
-                    pendingWhatsApp = PendingWhatsAppAction(m.name, m.phone, msgPart)
-                    reply("Kya main ${m.name} ko ye WhatsApp message bheju: '$msgPart'? Screen par Confirm dabao.")
-                }
-                else -> {
-                    val names = matches.take(3).joinToString(", ") { it.name }
-                    reply("Mujhe ek se zyada contacts mile: $names. Sahi poora naam bolo taaki galti na ho.")
-                }
-            }
+        if (contactName.isBlank()) {
+            reply("Kisko WhatsApp bhejna hai? Naam aur message bolo.")
             return
         }
-
-        // 9. Open Apps
-        if (q.contains("open ") || q.contains("kholo") || q.contains("खोलो")) {
-            val appName = q.replace("jarvis", "").replace("जार्विस", "")
-                .replace("open", "").replace("kholo", "").replace("खोलो", "")
-                .replace("app", "").trim()
-            if (appName.isNotBlank()) {
-                reply(phoneController.openAppByName(appName))
-                return
-            }
-        }
-
-        // 10. Conversational fallback (Phase 4 will add Gemini AI Brain)
+        val matches = whatsAppController.findContacts(contactName)
+        val finalMsg = msgText.ifBlank { "Namaste!" }
         when {
-            q.contains("kaise ho") || q.contains("कैसे हो") -> reply("Main bilkul theek hoon Yogesh! Tum batao, kya kaam karun?")
-            q.contains("naam") || q.contains("नाम") -> reply("Main JARVIS AI hoon, jise Yogesh ne banaya hai.")
-            else -> reply("Maine suna: '$spokenText'. Phase 4 mein Gemini AI Brain judne ke baad main har sawal aur Class 10 Science ka jawab bhi dunga!")
+            matches.isEmpty() -> reply("Contacts mein '$contactName' naam ka number nahi mila.")
+            matches.size == 1 -> {
+                val m = matches.first()
+                pendingWhatsApp = PendingWhatsAppAction(m.name, m.phone, finalMsg)
+                reply("Kya main ${m.name} ko ye WhatsApp bheju: '$finalMsg'? Screen par Confirm dabao.")
+            }
+            else -> {
+                val names = matches.take(3).joinToString(", ") { it.name }
+                reply("Ek se zyada contacts mile: $names. Sahi poora naam bolo.")
+            }
+        }
+    }
+
+    fun executeBrainAction(res: BrainResponse) {
+        val hands = JarvisHandsService.instance
+        when (res.action) {
+            "FLASHLIGHT_ON" -> reply(phoneController.setFlashlight(true))
+            "FLASHLIGHT_OFF" -> reply(phoneController.setFlashlight(false))
+            "BATTERY" -> reply(phoneController.getBatteryInfo())
+            "VOLUME_UP" -> reply(phoneController.adjustVolume("UP"))
+            "VOLUME_DOWN" -> reply(phoneController.adjustVolume("DOWN"))
+            "VOLUME_MUTE" -> reply(phoneController.adjustVolume("MUTE"))
+            "CAMERA" -> reply(phoneController.openCamera())
+            "ALARM" -> reply(phoneController.openAlarmApp())
+            "SETTINGS_WIFI" -> reply(phoneController.openSettings("WIFI"))
+            "SETTINGS_BLUETOOTH" -> reply(phoneController.openSettings("BLUETOOTH"))
+            "SETTINGS_GENERAL" -> reply(phoneController.openSettings("GENERAL"))
+            "TIMER" -> reply(phoneController.setTimer(res.target.toIntOrNull() ?: 5))
+            "OPEN_APP" -> reply(phoneController.openAppByName(res.target))
+            "WHATSAPP_TEXT" -> prepareWhatsAppMessage(res.target, res.message)
+            "WHATSAPP_MEDIA" -> {
+                val isVideo = res.target.lowercase().contains("video")
+                pendingMediaMime = if (isVideo) "video/*" else "image/*"
+                reply(if (isVideo) "Video select karo, main WhatsApp par attach kar dunga." else "Photo select karo, main WhatsApp par attach kar dunga.")
+                mediaPicker.launch(pendingMediaMime)
+            }
+            "SCROLL_NEXT" -> {
+                if (hands == null) { openAccessibilitySettings(); return }
+                reply(res.reply.ifBlank { "Agla reel chala raha hoon." })
+                activity?.moveTaskToBack(true)
+                uiHandler.postDelayed({ hands.scrollNextReel() }, 650)
+            }
+            "SCROLL_PREV" -> {
+                if (hands == null) { openAccessibilitySettings(); return }
+                reply(res.reply.ifBlank { "Pichhla reel dikha raha hoon." })
+                activity?.moveTaskToBack(true)
+                uiHandler.postDelayed({ hands.scrollPrevReel() }, 650)
+            }
+            "AUTO_SCROLL_START" -> {
+                if (hands == null) { openAccessibilitySettings(); return }
+                val secs = res.target.toIntOrNull() ?: 12
+                hands.startAutoScroll(secs)
+                reply(res.reply.ifBlank { "Auto-scroll chalu kar diya hai! Har $secs second mein agla reel chalega." })
+                activity?.moveTaskToBack(true)
+            }
+            "AUTO_SCROLL_STOP" -> {
+                hands?.stopAutoScroll()
+                reply(res.reply.ifBlank { "Auto-scroll band kar diya hai." })
+            }
+            "TAP_TEXT" -> {
+                if (hands == null) { openAccessibilitySettings(); return }
+                val target = res.target.trim()
+                activity?.moveTaskToBack(true)
+                uiHandler.postDelayed({
+                    val ok = hands.tapByText(target)
+                    if (!ok) voiceManager?.speak("Screen par '$target' button nahi mila.")
+                }, 650)
+            }
+            "NAV_BACK" -> {
+                if (hands == null) { openAccessibilitySettings(); return }
+                activity?.moveTaskToBack(true)
+                uiHandler.postDelayed({ hands.pressBack() }, 400)
+            }
+            "NAV_HOME" -> {
+                if (hands == null) { openAccessibilitySettings(); return }
+                hands.pressHome()
+            }
+            "NAV_NOTIFICATIONS" -> {
+                if (hands == null) { openAccessibilitySettings(); return }
+                hands.openNotifications()
+            }
+            "LOCK_SCREEN" -> {
+                if (hands == null) { openAccessibilitySettings(); return }
+                hands.lockScreen()
+            }
+            else -> reply(res.reply.ifBlank { "Samajh gaya Yogesh!" })
+        }
+    }
+
+    fun handleLocalFallback(spokenText: String) {
+        val q = spokenText.lowercase().trim()
+        when {
+            q.contains("auto scroll") || q.contains("ऑटो स्क्रॉल") -> {
+                if (q.contains("stop") || q.contains("band") || q.contains("बंद")) {
+                    executeBrainAction(BrainResponse("AUTO_SCROLL_STOP"))
+                } else {
+                    val secs = Regex("\\d+").find(q)?.value ?: "12"
+                    executeBrainAction(BrainResponse("AUTO_SCROLL_START", target = secs))
+                }
+            }
+            q.contains("next reel") || q.contains("agla reel") || q.contains("अगला रील") || q.contains("अगला वीडियो") ->
+                executeBrainAction(BrainResponse("SCROLL_NEXT"))
+            q.contains("previous reel") || q.contains("pichhla reel") || q.contains("पिछला रील") ->
+                executeBrainAction(BrainResponse("SCROLL_PREV"))
+            q.contains("flashlight") || q.contains("torch") || q.contains("टॉर्च") || q.contains("फ्लैशलाइट") -> {
+                val off = q.contains("off") || q.contains("band") || q.contains("ऑफ") || q.contains("बंद")
+                executeBrainAction(BrainResponse(if (off) "FLASHLIGHT_OFF" else "FLASHLIGHT_ON"))
+            }
+            q.contains("battery") || q.contains("बैटरी") -> executeBrainAction(BrainResponse("BATTERY"))
+            q.contains("open ") || q.contains("ओपन") || q.contains("kholo") || q.contains("खोलो") -> {
+                val app = q.replace("jarvis", "").replace("जार्विस", "")
+                    .replace("open", "").replace("ओपन", "")
+                    .replace("kholo", "").replace("खोलो", "").replace("app", "").trim()
+                executeBrainAction(BrainResponse("OPEN_APP", target = app))
+            }
+            q.contains("whatsapp") || q.contains("व्हाट्सएप") -> {
+                val contact = when {
+                    q.contains(" ko ") -> q.substringBefore(" ko ").trim().split(" ").lastOrNull() ?: ""
+                    q.contains(" को ") -> q.substringBefore(" को ").trim().split(" ").lastOrNull() ?: ""
+                    else -> ""
+                }
+                val msg = when {
+                    q.contains(" ki ") -> q.substringAfter(" ki ").trim()
+                    q.contains(" कि ") -> q.substringAfter(" कि ").trim()
+                    q.contains("bhejo ") -> q.substringAfter("bhejo ").trim()
+                    q.contains("भेजो ") -> q.substringAfter("भेजो ").trim()
+                    else -> "Hello"
+                }
+                executeBrainAction(BrainResponse("WHATSAPP_TEXT", target = contact, message = msg))
+            }
+            else -> reply("Full AI Brain on karne ke liye upar 'API KEY' button dabao aur apni Google AI Studio Gemini key paste karo!")
+        }
+    }
+
+    fun processCommand(spokenText: String) {
+        if (apiKey.isBlank()) {
+            handleLocalFallback(spokenText)
+            return
+        }
+        jarvisState = "THINKING"
+        val historyPairs = messages.map { it.sender to it.text }
+        geminiBrain.think(apiKey, preferredModel, spokenText, historyPairs) { response ->
+            jarvisState = "IDLE"
+            executeBrainAction(response)
         }
     }
 
@@ -232,7 +342,7 @@ fun JarvisMainScreen() {
             onFinalResult = { spokenText ->
                 liveTranscript = ""
                 messages = messages + ChatMessage("YOGESH", spokenText)
-                handleCommand(spokenText)
+                processCommand(spokenText)
             },
             onError = { err -> liveTranscript = err }
         )
@@ -240,11 +350,87 @@ fun JarvisMainScreen() {
         onDispose { manager.destroy() }
     }
 
+    LaunchedEffect(autoListenSignal) {
+        if (autoListenSignal > 0) {
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            if (granted) voiceManager?.startListening()
+        }
+    }
+
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) voiceManager?.startListening()
         else liveTranscript = "Microphone permission zaroori hai."
+    }
+
+    // Gemini API Key Settings Dialog
+    if (showApiDialog) {
+        var tempKey by remember { mutableStateOf(apiKey) }
+        var tempModel by remember { mutableStateOf(preferredModel) }
+        AlertDialog(
+            onDismissRequest = { showApiDialog = false },
+            containerColor = Color(0xFF0A192F),
+            titleContentColor = Color(0xFF00E5FF),
+            textContentColor = Color.White,
+            title = { Text("Gemini AI Brain Setup", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Apni Google AI Studio API Key yahan paste karo (sirf tumhare phone mein safe rahegi):", fontSize = 12.sp, color = Color(0xFF7AD7F0))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF030D1A))
+                            .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                            .padding(10.dp)
+                    ) {
+                        BasicTextField(
+                            value = tempKey,
+                            onValueChange = { tempKey = it },
+                            textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                            cursorBrush = SolidColor(Color(0xFF00E5FF)),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Text("Model Name (default: gemini-2.5-flash):", fontSize = 11.sp, color = Color(0xFF7AD7F0))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF030D1A))
+                            .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                            .padding(10.dp)
+                    ) {
+                        BasicTextField(
+                            value = tempModel,
+                            onValueChange = { tempModel = it },
+                            textStyle = TextStyle(color = Color(0xFF00FFB2), fontSize = 13.sp),
+                            cursorBrush = SolidColor(Color(0xFF00E5FF)),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        apiKey = tempKey.trim()
+                        preferredModel = tempModel.trim().ifBlank { "gemini-2.5-flash" }
+                        prefs.edit()
+                            .putString("gemini_api_key", apiKey)
+                            .putString("gemini_model", preferredModel)
+                            .apply()
+                        showApiDialog = false
+                        reply("Gemini AI Brain activate ho gaya hai Yogesh! Ab mujhse kuch bhi poocho ya phone control karwao.")
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E5FF), contentColor = Color(0xFF030712))
+                ) { Text("Save Key") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showApiDialog = false }) { Text("Cancel", color = Color(0xFFFF6B6B)) }
+            }
+        )
     }
 
     // Mandatory WhatsApp Confirmation Dialog
@@ -267,8 +453,7 @@ fun JarvisMainScreen() {
                 Button(
                     onClick = {
                         pendingWhatsApp = null
-                        val res = whatsAppController.openWhatsAppChat(action)
-                        reply(res)
+                        reply(whatsAppController.openWhatsAppChat(action))
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E5FF), contentColor = Color(0xFF030712))
                 ) { Text("Confirm & Open") }
@@ -282,121 +467,215 @@ fun JarvisMainScreen() {
         )
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF030712), Color(0xFF071324), Color(0xFF030712))))
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .background(Brush.verticalGradient(listOf(Color(0xFF020611), Color(0xFF061529), Color(0xFF020611))))
     ) {
-        Text("J.A.R.V.I.S", color = Color(0xFF00E5FF), fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = 6.sp)
-        Text(
-            text = when (jarvisState) {
-                "LISTENING" -> "● LISTENING (MIC ACTIVE)"
-                "SPEAKING" -> "● SPEAKING..."
-                else -> "● SYSTEM ONLINE • PHASE 3"
-            },
-            color = if (jarvisState == "LISTENING") Color(0xFF00FFB2) else Color(0xFF7AD7F0),
-            fontSize = 11.sp,
-            letterSpacing = 2.sp
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-        ArcReactorVisualizer(state = jarvisState, rmsLevel = rmsLevel)
-
-        Row(
-            modifier = Modifier.height(26.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            listOf(0.35f, 0.7f, 1.0f, 0.85f, 1.0f, 0.7f, 0.35f).forEach { w ->
-                Box(
-                    modifier = Modifier
-                        .width(4.dp)
-                        .height((6f + (rmsLevel * 20f * w)).dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (jarvisState == "LISTENING") Color(0xFF00FFB2) else Color(0xFF00E5FF).copy(alpha = 0.4f))
-                )
-            }
+        // Holographic Corner HUD Brackets
+        Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+            val c = Color(0xFF00E5FF).copy(alpha = 0.42f)
+            val len = 36f
+            val stroke = 3f
+            drawLine(c, Offset(0f, 0f), Offset(len, 0f), stroke)
+            drawLine(c, Offset(0f, 0f), Offset(0f, len), stroke)
+            drawLine(c, Offset(size.width, 0f), Offset(size.width - len, 0f), stroke)
+            drawLine(c, Offset(size.width, 0f), Offset(size.width, len), stroke)
+            drawLine(c, Offset(0f, size.height), Offset(len, size.height), stroke)
+            drawLine(c, Offset(0f, size.height), Offset(0f, size.height - len), stroke)
+            drawLine(c, Offset(size.width, size.height), Offset(size.width - len, size.height), stroke)
+            drawLine(c, Offset(size.width, size.height), Offset(size.width, size.height - len), stroke)
         }
 
-        if (liveTranscript.isNotBlank()) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(text = liveTranscript, color = Color(0xFF00FFB2), fontSize = 13.sp)
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        LazyColumn(
-            state = listState,
+        Column(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF0A192F).copy(alpha = 0.65f))
-                .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.25f), RoundedCornerShape(16.dp))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            items(messages) { msg ->
-                val isUser = msg.sender == "YOGESH"
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
-                ) {
-                    Text(
-                        text = msg.sender,
-                        color = if (isUser) Color(0xFF00FFB2) else Color(0xFF00E5FF),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.5.sp
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("BAT $batteryPct%", color = Color(0xFF00FFB2), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("J.A.R.V.I.S", color = Color(0xFF00E5FF), fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = 5.sp)
+                Text(timeNow, color = Color(0xFF7AD7F0), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+
+            Text(
+                text = when (jarvisState) {
+                    "LISTENING" -> "● LISTENING (MIC ACTIVE)"
+                    "THINKING" -> "● GEMINI BRAIN THINKING..."
+                    "SPEAKING" -> "● SPEAKING..."
+                    else -> if (apiKey.isNotBlank()) "● ULTRA MARK IV • AI ONLINE" else "● MARK IV • ADD API KEY"
+                },
+                color = when (jarvisState) {
+                    "LISTENING" -> Color(0xFF00FFB2)
+                    "THINKING" -> Color(0xFFFFB703)
+                    else -> Color(0xFF7AD7F0)
+                },
+                fontSize = 10.sp,
+                letterSpacing = 2.sp
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+            ArcReactorVisualizer(state = jarvisState, rmsLevel = rmsLevel)
+
+            Row(
+                modifier = Modifier.height(22.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(0.35f, 0.7f, 1.0f, 0.85f, 1.0f, 0.7f, 0.35f).forEach { w ->
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isUser) Color(0xFF004D40).copy(alpha = 0.75f) else Color(0xFF0D253F).copy(alpha = 0.9f))
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .width(4.dp)
+                            .height((5f + (rmsLevel * 18f * w)).dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (jarvisState == "LISTENING") Color(0xFF00FFB2) else Color(0xFF00E5FF).copy(alpha = 0.45f))
+                    )
+                }
+            }
+
+            if (liveTranscript.isNotBlank()) {
+                Text(text = liveTranscript, color = Color(0xFF00FFB2), fontSize = 12.sp)
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Pro Control Chips
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                item {
+                    HudChip(
+                        label = if (apiKey.isNotBlank()) "BRAIN: ON" else "API KEY",
+                        active = apiKey.isNotBlank(),
+                        onClick = { showApiDialog = true }
+                    )
+                }
+                item {
+                    HudChip(
+                        label = if (handsReady) "HANDS: ON" else "HANDS: OFF",
+                        active = handsReady,
+                        onClick = { openAccessibilitySettings() }
+                    )
+                }
+                item {
+                    HudChip(
+                        label = if (bgBubbleOn) "BUBBLE: ON" else "BUBBLE: OFF",
+                        active = bgBubbleOn,
+                        onClick = { toggleBackgroundBubble() }
+                    )
+                }
+                item {
+                    HudChip(
+                        label = if (autoScrolling) "STOP REELS" else "AUTO REELS",
+                        active = autoScrolling,
+                        onClick = {
+                            if (autoScrolling) executeBrainAction(BrainResponse("AUTO_SCROLL_STOP"))
+                            else executeBrainAction(BrainResponse("AUTO_SCROLL_START", target = "12"))
+                        }
+                    )
+                }
+                item { HudChip("TORCH", false) { executeBrainAction(BrainResponse("FLASHLIGHT_ON")) } }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF08172B).copy(alpha = 0.72f))
+                    .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.3f), RoundedCornerShape(16.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(messages) { msg ->
+                    val isUser = msg.sender == "YOGESH"
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
                     ) {
-                        Text(text = msg.text, color = Color.White, fontSize = 14.sp)
+                        Text(
+                            text = msg.sender,
+                            color = if (isUser) Color(0xFF00FFB2) else Color(0xFF00E5FF),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.5.sp
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isUser) Color(0xFF004D40).copy(alpha = 0.8f) else Color(0xFF0D253F).copy(alpha = 0.92f))
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(text = msg.text, color = Color.White, fontSize = 14.sp)
+                        }
                     }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-        FloatingActionButton(
-            onClick = {
-                if (jarvisState == "LISTENING") {
-                    voiceManager?.stopListening()
-                } else {
-                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                    if (granted) voiceManager?.startListening()
-                    else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                }
-            },
-            shape = CircleShape,
-            containerColor = if (jarvisState == "LISTENING") Color(0xFF00FFB2) else Color(0xFF00E5FF),
-            contentColor = Color(0xFF030712),
-            modifier = Modifier.size(64.dp)
-        ) {
-            Icon(
-                imageVector = if (jarvisState == "LISTENING") Icons.Rounded.Stop else Icons.Rounded.Mic,
-                contentDescription = "Mic",
-                modifier = Modifier.size(30.dp)
+            FloatingActionButton(
+                onClick = {
+                    if (jarvisState == "LISTENING") {
+                        voiceManager?.stopListening()
+                    } else {
+                        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                        if (granted) voiceManager?.startListening()
+                        else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                shape = CircleShape,
+                containerColor = if (jarvisState == "LISTENING") Color(0xFF00FFB2) else Color(0xFF00E5FF),
+                contentColor = Color(0xFF030712),
+                modifier = Modifier.size(62.dp)
+            ) {
+                Icon(
+                    imageVector = if (jarvisState == "LISTENING") Icons.Rounded.Stop else Icons.Rounded.Mic,
+                    contentDescription = "Mic",
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "MADE BY YOGESH",
+                color = Color(0xFF00E5FF).copy(alpha = 0.65f),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 3.sp
             )
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(6.dp))
+@Composable
+fun HudChip(label: String, active: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (active) Color(0xFF00FFB2).copy(alpha = 0.22f) else Color(0xFF0A1F38))
+            .border(1.dp, if (active) Color(0xFF00FFB2) else Color(0xFF00E5FF).copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
         Text(
-            text = "MADE BY YOGESH",
-            color = Color(0xFF00E5FF).copy(alpha = 0.65f),
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 3.sp
+            text = label,
+            color = if (active) Color(0xFF00FFB2) else Color(0xFF00E5FF),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.sp
         )
     }
 }

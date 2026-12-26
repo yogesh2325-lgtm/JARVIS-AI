@@ -13,6 +13,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Composable
 fun ArcReactorVisualizer(
@@ -25,7 +28,14 @@ fun ArcReactorVisualizer(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (state == "LISTENING") 3000 else 9000, easing = LinearEasing)
+            animation = tween(
+                durationMillis = when (state) {
+                    "THINKING" -> 1400
+                    "LISTENING" -> 2600
+                    else -> 8000
+                },
+                easing = LinearEasing
+            )
         ),
         label = "outer"
     )
@@ -33,15 +43,18 @@ fun ArcReactorVisualizer(
         initialValue = 360f,
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (state == "SPEAKING") 2500 else 6000, easing = LinearEasing)
+            animation = tween(
+                durationMillis = if (state == "SPEAKING" || state == "THINKING") 2000 else 5500,
+                easing = LinearEasing
+            )
         ),
         label = "inner"
     )
     val pulse by infiniteTransition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.08f,
+        initialValue = 0.90f,
+        targetValue = 1.07f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = FastOutSlowInEasing),
+            animation = tween(1050, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse"
@@ -49,19 +62,19 @@ fun ArcReactorVisualizer(
 
     val coreColor = when (state) {
         "LISTENING" -> Color(0xFF00FFB2)
+        "THINKING" -> Color(0xFFFFB703)
         "SPEAKING" -> Color(0xFF38BDF8)
         else -> Color(0xFF00E5FF)
     }
 
-    Canvas(modifier = modifier.size(210.dp)) {
+    Canvas(modifier = modifier.size(185.dp)) {
         val center = Offset(size.width / 2f, size.height / 2f)
         val baseRadius = size.minDimension / 2f
         val dynamicBoost = 1f + (rmsLevel * 0.16f)
 
-        // Outer holographic glow
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(coreColor.copy(alpha = 0.35f), Color.Transparent),
+                colors = listOf(coreColor.copy(alpha = 0.34f), Color.Transparent),
                 center = center,
                 radius = baseRadius * pulse * dynamicBoost
             ),
@@ -69,13 +82,21 @@ fun ArcReactorVisualizer(
             center = center
         )
 
-        // Rotating outer segmented arcs
-        val outerR = baseRadius * 0.86f
+        val tickOuter = baseRadius * 0.96f
+        val tickInner = baseRadius * 0.89f
+        for (deg in 0 until 360 step 15) {
+            val rad = (deg + outerAngle * 0.25f) * PI / 180.0
+            val start = Offset(center.x + (tickInner * cos(rad)).toFloat(), center.y + (tickInner * sin(rad)).toFloat())
+            val end = Offset(center.x + (tickOuter * cos(rad)).toFloat(), center.y + (tickOuter * sin(rad)).toFloat())
+            drawLine(color = coreColor.copy(alpha = 0.45f), start = start, end = end, strokeWidth = 2.5f)
+        }
+
+        val outerR = baseRadius * 0.82f
         for (i in 0 until 4) {
             drawArc(
-                color = coreColor.copy(alpha = 0.75f),
+                color = coreColor.copy(alpha = 0.85f),
                 startAngle = outerAngle + (i * 90f),
-                sweepAngle = 55f,
+                sweepAngle = 58f,
                 useCenter = false,
                 topLeft = Offset(center.x - outerR, center.y - outerR),
                 size = Size(outerR * 2, outerR * 2),
@@ -83,13 +104,12 @@ fun ArcReactorVisualizer(
             )
         }
 
-        // Counter-rotating inner ring
-        val midR = baseRadius * 0.66f
+        val midR = baseRadius * 0.62f
         for (i in 0 until 3) {
             drawArc(
-                color = coreColor.copy(alpha = 0.55f),
+                color = coreColor.copy(alpha = 0.65f),
                 startAngle = innerAngle + (i * 120f),
-                sweepAngle = 75f,
+                sweepAngle = 80f,
                 useCenter = false,
                 topLeft = Offset(center.x - midR, center.y - midR),
                 size = Size(midR * 2, midR * 2),
@@ -97,22 +117,20 @@ fun ArcReactorVisualizer(
             )
         }
 
-        // Solid core ring
         drawCircle(
             color = coreColor,
-            radius = baseRadius * 0.40f * dynamicBoost,
+            radius = baseRadius * 0.38f * dynamicBoost,
             center = center,
             style = Stroke(width = 6f)
         )
 
-        // Bright center core
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(Color.White, coreColor, coreColor.copy(alpha = 0.2f)),
                 center = center,
-                radius = baseRadius * 0.32f * dynamicBoost
+                radius = baseRadius * 0.30f * dynamicBoost
             ),
-            radius = baseRadius * 0.32f * dynamicBoost,
+            radius = baseRadius * 0.30f * dynamicBoost,
             center = center
         )
     }
