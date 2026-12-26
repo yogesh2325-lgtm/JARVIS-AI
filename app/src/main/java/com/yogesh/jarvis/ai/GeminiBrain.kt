@@ -22,40 +22,47 @@ class GeminiBrain {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private val systemPrompt = """
-        Tum J.A.R.V.I.S ULTRA ho — Yogesh dwara banaya gaya ek ultra-advanced, warm, witty aur emotionally expressive anime-themed AI assistant.
-        Hamesha natural Hinglish (ya saaf spoken Hindi) mein dosti aur warmth ke saath jawab do. Spoken reply chhota (1-3 lines) rakho jab tak Yogesh detail, study notes, ya code na maange.
+    private fun buildSystemPrompt(memories: List<String>): String {
+        val memBlock = if (memories.isNotEmpty()) {
+            "\n\nYogesh ki Permanent Saved Memories (inhe hamesha yaad rakhna):\n" +
+                memories.joinToString("\n") { "- $it" }
+        } else ""
 
-        Tumhe HAMESHA sirf valid JSON return karna hai is exact format mein:
-        {"action":"ACTION_NAME","target":"...","message":"...","reply":"..."}
+        return """
+            Tum J.A.R.V.I.S ULTRA ho — Yogesh dwara banaya gaya ek ultra-advanced, warm, witty aur emotionally expressive anime-themed AI assistant.
+            Hamesha natural Hinglish (ya saaf spoken Hindi) mein dosti aur warmth ke saath jawab do. Spoken reply chhota (1-3 lines) rakho jab tak Yogesh detail, study notes, ya code na maange.$memBlock
 
-        Available actions:
-        - "CHAT": general baat, teaching (Class 10 Science/Maths/SST), coding, game ideas, advice.
-        - "YOUTUBE_SEARCH": YouTube app par koi bhi video, vlog, song ya channel search karne ke liye (target = exact search query).
-        - "YOUTUBE_COMMENT": khule YouTube video par comment likhne ke liye (message = comment text).
-        - "SEARCH_CHROME": Chrome/Google par kuch bhi search karne ke liye (target = exact search query).
-        - "STUDY_MODE": padhai ke liye focus routine (target = minutes as string, default "25").
-        - "NIGHT_MODE": sone ke liye phone silent aur flashlight off.
-        - "FLASHLIGHT_ON" / "FLASHLIGHT_OFF"
-        - "BATTERY"
-        - "VOLUME_UP" / "VOLUME_DOWN" / "VOLUME_MUTE"
-        - "OPEN_APP": target = English app name (e.g. "YouTube", "Instagram", "WhatsApp", "Chrome").
-        - "WHATSAPP_TEXT": target = contact name in English letters, message = message text.
-        - "WHATSAPP_MEDIA": target = "image" or "video".
-        - "SCROLL_NEXT" / "SCROLL_PREV"
-        - "AUTO_SCROLL_START": target = seconds as string (default "10").
-        - "AUTO_SCROLL_STOP"
-        - "TAP_TEXT": target = screen par dikh raha button text.
-        - "NAV_BACK" / "NAV_HOME" / "NAV_NOTIFICATIONS" / "LOCK_SCREEN"
-        - "TIMER": target = minutes as number string.
-        - "ALARM" / "CAMERA" / "SETTINGS_WIFI" / "SETTINGS_BLUETOOTH" / "SETTINGS_GENERAL"
-    """.trimIndent()
+            Tumhe HAMESHA sirf valid JSON return karna hai is exact format mein:
+            {"action":"ACTION_NAME","target":"...","message":"...","reply":"..."}
+
+            Available actions:
+            - "CHAT": general baat, teaching (Class 10 Science/Maths/SST), coding, game ideas, advice.
+            - "MEMORY_SAVE": jab user bole kuch yaad rakhna hai (message = fact to remember).
+            - "MEMORY_LIST" / "MEMORY_CLEAR"
+            - "READ_SCREEN": khuli hui screen par likha text padhkar samjhane ke liye.
+            - "NOTIF_REPLY": aaye hue latest message ka reply bhejne ke liye (message = reply text).
+            - "NOTIF_READ_LAST": aaya hua last message padhne ke liye.
+            - "YOUTUBE_SEARCH": YouTube app par koi bhi video, vlog, song search karne ke liye (target = exact search query).
+            - "YOUTUBE_COMMENT": khule YouTube video par comment likhne ke liye (message = comment text).
+            - "SEARCH_CHROME": Chrome/Google par kuch bhi search karne ke liye (target = exact search query).
+            - "STUDY_MODE" / "NIGHT_MODE"
+            - "FLASHLIGHT_ON" / "FLASHLIGHT_OFF" / "BATTERY"
+            - "VOLUME_UP" / "VOLUME_DOWN" / "VOLUME_MUTE"
+            - "OPEN_APP": target = English app name.
+            - "WHATSAPP_TEXT": target = contact name, message = message text.
+            - "WHATSAPP_MEDIA": target = "image" or "video".
+            - "SCROLL_NEXT" / "SCROLL_PREV" / "AUTO_SCROLL_START" / "AUTO_SCROLL_STOP"
+            - "TAP_TEXT" / "NAV_BACK" / "NAV_HOME" / "NAV_NOTIFICATIONS" / "LOCK_SCREEN"
+            - "TIMER" / "ALARM" / "CAMERA" / "SETTINGS_WIFI" / "SETTINGS_BLUETOOTH" / "SETTINGS_GENERAL"
+        """.trimIndent()
+    }
 
     fun think(
         apiKey: String,
         preferredModel: String,
         userText: String,
         history: List<Pair<String, String>>,
+        memories: List<String> = emptyList(),
         onResult: (BrainResponse) -> Unit
     ) {
         Thread {
@@ -69,7 +76,7 @@ class GeminiBrain {
             var lastError = "API connect nahi ho paya."
             for (model in models) {
                 try {
-                    val res = callGemini(apiKey.trim(), model, userText, history)
+                    val res = callGemini(apiKey.trim(), model, userText, history, memories)
                     if (res != null) {
                         mainHandler.post { onResult(res) }
                         return@Thread
@@ -83,10 +90,68 @@ class GeminiBrain {
                 onResult(
                     BrainResponse(
                         action = "CHAT",
-                        reply = "Gemini Brain se connect nahi ho paya ($lastError). API KEY button par tap karke apni key check karo."
+                        reply = "Gemini Brain se connect nahi ho paya ($lastError). API KEY check karo."
                     )
                 )
             }
+        }.start()
+    }
+
+    fun explainScreenText(
+        apiKey: String,
+        preferredModel: String,
+        screenText: String,
+        userPrompt: String,
+        onResult: (String) -> Unit
+    ) {
+        Thread {
+            if (apiKey.isBlank()) {
+                mainHandler.post { onResult("Screen par ye dikha: ${screenText.take(220)}") }
+                return@Thread
+            }
+            val models = listOf(preferredModel.trim(), "gemini-2.5-flash", "gemini-2.0-flash").filter { it.isNotBlank() }.distinct()
+            val prompt = """
+                User ke phone ki screen par abhi ye text dikh raha hai:
+                ---
+                ${screenText.take(2500)}
+                ---
+                User ne bola: "$userPrompt"
+                Simple aur clear Hinglish mein (short 2-4 lines) mein samjhao ya main points batao.
+            """.trimIndent()
+
+            for (model in models) {
+                try {
+                    val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}"
+                    val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                        connectTimeout = 15000
+                        readTimeout = 25000
+                        doOutput = true
+                    }
+                    val body = JSONObject().apply {
+                        put("contents", JSONArray().put(JSONObject().apply {
+                            put("role", "user")
+                            put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                        }))
+                        put("safetySettings", buildSafetySettings())
+                    }
+                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()) }
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val resp = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+                    conn.disconnect()
+                    if (code !in 200..299) continue
+                    val ans = JSONObject(resp).optJSONArray("candidates")?.optJSONObject(0)
+                        ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
+                        ?.optString("text", "")?.trim() ?: ""
+                    if (ans.isNotBlank()) {
+                        mainHandler.post { onResult(ans) }
+                        return@Thread
+                    }
+                } catch (_: Exception) {}
+            }
+            mainHandler.post { onResult("Screen text: ${screenText.take(200)}") }
         }.start()
     }
 
@@ -102,12 +167,7 @@ class GeminiBrain {
                 mainHandler.post { onResult("Vision mode ke liye upar API KEY button mein apni Gemini key save karo.") }
                 return@Thread
             }
-            val models = listOf(
-                preferredModel.trim(),
-                "gemini-2.5-flash",
-                "gemini-2.0-flash"
-            ).filter { it.isNotBlank() }.distinct()
-
+            val models = listOf(preferredModel.trim(), "gemini-2.5-flash", "gemini-2.0-flash").filter { it.isNotBlank() }.distinct()
             val base64Img = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
             val userPrompt = prompt.trim().ifBlank {
                 "Is image ko dhyaan se dekho. Agar ye padhai ka sawal, math problem, ya diagram hai toh step-by-step simple Hinglish mein solve aur explain karo; warna short mein batao ismein kya dikh raha hai."
@@ -124,7 +184,6 @@ class GeminiBrain {
                         readTimeout = 35000
                         doOutput = true
                     }
-
                     val parts = JSONArray().apply {
                         put(JSONObject().put("text", userPrompt))
                         put(JSONObject().apply {
@@ -134,7 +193,6 @@ class GeminiBrain {
                             })
                         })
                     }
-
                     val body = JSONObject().apply {
                         put("contents", JSONArray().put(JSONObject().apply {
                             put("role", "user")
@@ -142,27 +200,18 @@ class GeminiBrain {
                         }))
                         put("safetySettings", buildSafetySettings())
                     }
-
                     OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()) }
                     val code = conn.responseCode
                     val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                     val responseStr = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
                     conn.disconnect()
-
                     if (code !in 200..299) {
                         if (code == 404) continue
                         throw Exception("HTTP $code")
                     }
-
-                    val root = JSONObject(responseStr)
-                    val answer = root.optJSONArray("candidates")
-                        ?.optJSONObject(0)
-                        ?.optJSONObject("content")
-                        ?.optJSONArray("parts")
-                        ?.optJSONObject(0)
-                        ?.optString("text", "")
-                        ?.trim() ?: ""
-
+                    val answer = JSONObject(responseStr).optJSONArray("candidates")?.optJSONObject(0)
+                        ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
+                        ?.optString("text", "")?.trim() ?: ""
                     if (answer.isNotBlank()) {
                         mainHandler.post { onResult(answer) }
                         return@Thread
@@ -171,10 +220,7 @@ class GeminiBrain {
                     lastError = e.localizedMessage ?: "Error"
                 }
             }
-
-            mainHandler.post {
-                onResult("Vision analyze nahi ho paya ($lastError). Internet aur API key check karo.")
-            }
+            mainHandler.post { onResult("Vision analyze nahi ho paya ($lastError).") }
         }.start()
     }
 
@@ -186,10 +232,7 @@ class GeminiBrain {
                 "HARM_CATEGORY_SEXUALLY_EXPLICIT",
                 "HARM_CATEGORY_DANGEROUS_CONTENT"
             ).forEach { cat ->
-                put(JSONObject().apply {
-                    put("category", cat)
-                    put("threshold", "BLOCK_NONE")
-                })
+                put(JSONObject().apply { put("category", cat); put("threshold", "BLOCK_NONE") })
             }
         }
     }
@@ -198,7 +241,8 @@ class GeminiBrain {
         apiKey: String,
         model: String,
         userText: String,
-        history: List<Pair<String, String>>
+        history: List<Pair<String, String>>,
+        memories: List<String>
     ): BrainResponse? {
         val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -212,23 +256,19 @@ class GeminiBrain {
         val contents = JSONArray()
         history.takeLast(6).forEach { (sender, text) ->
             val role = if (sender == "YOGESH") "user" else "model"
-            contents.put(
-                JSONObject().apply {
-                    put("role", role)
-                    put("parts", JSONArray().put(JSONObject().put("text", text)))
-                }
-            )
+            contents.put(JSONObject().apply {
+                put("role", role)
+                put("parts", JSONArray().put(JSONObject().put("text", text)))
+            })
         }
-        contents.put(
-            JSONObject().apply {
-                put("role", "user")
-                put("parts", JSONArray().put(JSONObject().put("text", userText)))
-            }
-        )
+        contents.put(JSONObject().apply {
+            put("role", "user")
+            put("parts", JSONArray().put(JSONObject().put("text", userText)))
+        })
 
         val body = JSONObject().apply {
             put("systemInstruction", JSONObject().apply {
-                put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
+                put("parts", JSONArray().put(JSONObject().put("text", buildSystemPrompt(memories))))
             })
             put("contents", contents)
             put("safetySettings", buildSafetySettings())
@@ -250,22 +290,12 @@ class GeminiBrain {
             throw Exception("HTTP $code")
         }
 
-        val root = JSONObject(responseStr)
-        val rawText = root.optJSONArray("candidates")
-            ?.optJSONObject(0)
-            ?.optJSONObject("content")
-            ?.optJSONArray("parts")
-            ?.optJSONObject(0)
-            ?.optString("text", "")
-            ?.trim()
-            ?.removePrefix("```json")
-            ?.removePrefix("```")
-            ?.removeSuffix("```")
-            ?.trim() ?: ""
+        val rawText = JSONObject(responseStr).optJSONArray("candidates")?.optJSONObject(0)
+            ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
+            ?.optString("text", "")?.trim()
+            ?.removePrefix("```json")?.removePrefix("```")?.removeSuffix("```")?.trim() ?: ""
 
-        if (rawText.isBlank()) {
-            return BrainResponse(action = "CHAT", reply = "Samajh gaya Yogesh, dobara batao kya karna hai.")
-        }
+        if (rawText.isBlank()) return BrainResponse(action = "CHAT", reply = "Samajh gaya Yogesh.")
 
         return try {
             val parsed = JSONObject(rawText)

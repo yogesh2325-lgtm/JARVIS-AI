@@ -1,6 +1,8 @@
 package com.yogesh.jarvis.ui
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -28,62 +30,31 @@ data class AnimeTheme(
     val bgMidColor: Color get() = Color(android.graphics.Color.parseColor(bgMidHex))
 }
 
+data class HomeIconOption(
+    val aliasName: String,
+    val label: String,
+    val accentHex: String
+)
+
 object JarvisThemeManager {
     private const val PREF_NAME = "jarvis_ultra_prefs"
     private const val KEY_THEME_ID = "anime_theme_id"
+    private const val KEY_ICON_ALIAS = "home_icon_alias"
     private const val AVATAR_FILE = "jarvis_custom_avatar.png"
 
+    val homeIcons = listOf(
+        HomeIconOption("IconGojo", "Gojo ∞", "#A855F7"),
+        HomeIconOption("IconSharingan", "Sharingan", "#EF4444"),
+        HomeIconOption("IconJinwoo", "Jin-Woo", "#6366F1"),
+        HomeIconOption("IconIronman", "Arc Core", "#00E5FF")
+    )
+
     val themes = listOf(
-        AnimeTheme(
-            id = "gojo",
-            name = "Gojo Satoru",
-            subtitle = "HOLLOW PURPLE • SIX EYES",
-            primaryHex = "#A855F7",
-            accentHex = "#38BDF8",
-            bgTopHex = "#090214",
-            bgMidHex = "#1A0A33",
-            bubbleSymbol = "∞"
-        ),
-        AnimeTheme(
-            id = "jinwoo",
-            name = "Sung Jin-Woo",
-            subtitle = "SHADOW MONARCH • ARISE",
-            primaryHex = "#6366F1",
-            accentHex = "#60A5FA",
-            bgTopHex = "#030512",
-            bgMidHex = "#0F1035",
-            bubbleSymbol = "⚔"
-        ),
-        AnimeTheme(
-            id = "itachi",
-            name = "Itachi Uchiha",
-            subtitle = "MANGEKYO SHARINGAN",
-            primaryHex = "#EF4444",
-            accentHex = "#FCA5A5",
-            bgTopHex = "#0F0202",
-            bgMidHex = "#290707",
-            bubbleSymbol = "◉"
-        ),
-        AnimeTheme(
-            id = "goku",
-            name = "Goku UI",
-            subtitle = "ULTRA INSTINCT AURA",
-            primaryHex = "#E2E8F0",
-            accentHex = "#22D3EE",
-            bgTopHex = "#030712",
-            bgMidHex = "#0D1B2A",
-            bubbleSymbol = "⚡"
-        ),
-        AnimeTheme(
-            id = "ironman",
-            name = "Iron Man",
-            subtitle = "ARC REACTOR MARK VI",
-            primaryHex = "#00E5FF",
-            accentHex = "#00FFB2",
-            bgTopHex = "#020611",
-            bgMidHex = "#061529",
-            bubbleSymbol = "J"
-        )
+        AnimeTheme("gojo", "Gojo Satoru", "HOLLOW PURPLE • SIX EYES", "#A855F7", "#38BDF8", "#090214", "#1A0A33", "∞"),
+        AnimeTheme("jinwoo", "Sung Jin-Woo", "SHADOW MONARCH • ARISE", "#6366F1", "#60A5FA", "#030512", "#0F1035", "⚔"),
+        AnimeTheme("itachi", "Itachi Uchiha", "MANGEKYO SHARINGAN", "#EF4444", "#FCA5A5", "#0F0202", "#290707", "◉"),
+        AnimeTheme("goku", "Goku UI", "ULTRA INSTINCT AURA", "#E2E8F0", "#22D3EE", "#030712", "#0D1B2A", "⚡"),
+        AnimeTheme("ironman", "Iron Man", "ARC REACTOR MARK VII", "#00E5FF", "#00FFB2", "#020611", "#061529", "J")
     )
 
     fun getSelectedTheme(context: Context): AnimeTheme {
@@ -94,28 +65,43 @@ object JarvisThemeManager {
 
     fun saveThemeId(context: Context, id: String) {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_THEME_ID, id)
-            .apply()
+            .edit().putString(KEY_THEME_ID, id).apply()
+    }
+
+    fun getSelectedIconAlias(context: Context): String {
+        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_ICON_ALIAS, "IconGojo") ?: "IconGojo"
+    }
+
+    fun setHomeScreenIcon(context: Context, chosenAlias: String) {
+        val pm = context.packageManager
+        val pkg = context.packageName
+        homeIcons.forEach { opt ->
+            val comp = ComponentName(pkg, "$pkg.${opt.aliasName}")
+            val state = if (opt.aliasName == chosenAlias) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+            try {
+                pm.setComponentEnabledSetting(comp, state, PackageManager.DONT_KILL_APP)
+            } catch (_: Exception) {}
+        }
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_ICON_ALIAS, chosenAlias).apply()
     }
 
     fun saveCustomAvatar(context: Context, source: Bitmap): Bitmap {
         val circular = makeCircularBitmap(source, 320)
         val file = File(context.filesDir, AVATAR_FILE)
-        FileOutputStream(file).use { out ->
-            circular.compress(Bitmap.CompressFormat.PNG, 95, out)
-        }
+        FileOutputStream(file).use { out -> circular.compress(Bitmap.CompressFormat.PNG, 95, out) }
         return circular
     }
 
     fun loadCustomAvatar(context: Context): Bitmap? {
         val file = File(context.filesDir, AVATAR_FILE)
         if (!file.exists()) return null
-        return try {
-            BitmapFactory.decodeFile(file.absolutePath)
-        } catch (_: Exception) {
-            null
-        }
+        return try { BitmapFactory.decodeFile(file.absolutePath) } catch (_: Exception) { null }
     }
 
     fun clearCustomAvatar(context: Context) {
@@ -129,7 +115,6 @@ object JarvisThemeManager {
         val yOff = (src.height - minDim) / 2
         val square = Bitmap.createBitmap(src, xOff, yOff, minDim, minDim)
         val scaled = Bitmap.createScaledBitmap(square, sizePx, sizePx, true)
-
         val output = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)

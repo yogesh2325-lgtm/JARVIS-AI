@@ -32,19 +32,12 @@ class JarvisVoiceManager(
             if (status == TextToSpeech.SUCCESS) {
                 try {
                     configureBestHindiVoice(tts)
-                    tts?.setSpeechRate(1.03f)
-                    tts?.setPitch(0.95f)
+                    applyUserVoiceSettings(context, tts)
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) {
-                            mainHandler.post { onSpeakingStateChanged(true) }
-                        }
-                        override fun onDone(utteranceId: String?) {
-                            mainHandler.post { onSpeakingStateChanged(false) }
-                        }
+                        override fun onStart(utteranceId: String?) { mainHandler.post { onSpeakingStateChanged(true) } }
+                        override fun onDone(utteranceId: String?) { mainHandler.post { onSpeakingStateChanged(false) } }
                         @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
-                            mainHandler.post { onSpeakingStateChanged(false) }
-                        }
+                        override fun onError(utteranceId: String?) { mainHandler.post { onSpeakingStateChanged(false) } }
                     })
                     isTtsReady = true
                 } catch (_: Exception) {}
@@ -53,6 +46,15 @@ class JarvisVoiceManager(
     }
 
     companion object {
+        fun applyUserVoiceSettings(context: Context, engine: TextToSpeech?) {
+            if (engine == null) return
+            val prefs = context.getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE)
+            val rate = prefs.getFloat("voice_rate", 1.03f).coerceIn(0.6f, 1.5f)
+            val pitch = prefs.getFloat("voice_pitch", 0.96f).coerceIn(0.6f, 1.5f)
+            engine.setSpeechRate(rate)
+            engine.setPitch(pitch)
+        }
+
         fun configureBestHindiVoice(engine: TextToSpeech?) {
             if (engine == null) return
             val hiLocale = Locale("hi", "IN")
@@ -65,12 +67,8 @@ class JarvisVoiceManager(
                 val bestHindi: Voice? = voices
                     .filter { it.locale.language.equals("hi", true) && !it.isNetworkConnectionRequired }
                     .maxByOrNull { it.quality }
-                    ?: voices
-                        .filter { it.locale.language.equals("hi", true) }
-                        .maxByOrNull { it.quality }
-                if (bestHindi != null) {
-                    engine.voice = bestHindi
-                }
+                    ?: voices.filter { it.locale.language.equals("hi", true) }.maxByOrNull { it.quality }
+                if (bestHindi != null) engine.voice = bestHindi
             } catch (_: Exception) {}
         }
     }
@@ -79,6 +77,7 @@ class JarvisVoiceManager(
         mainHandler.post {
             try { tts?.stop() } catch (_: Exception) {}
             onSpeakingStateChanged(false)
+            JarvisSoundFx.playWakeChirp(context)
 
             if (!SpeechRecognizer.isRecognitionAvailable(context)) {
                 onError("Google Speech Recognition phone mein active nahi hai.")
@@ -92,20 +91,11 @@ class JarvisVoiceManager(
 
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
                 setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        onListeningStateChanged(true)
-                        onError("")
-                    }
+                    override fun onReadyForSpeech(params: Bundle?) { onListeningStateChanged(true); onError("") }
                     override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {
-                        val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                        onRmsChanged(normalized)
-                    }
+                    override fun onRmsChanged(rmsdB: Float) { onRmsChanged(((rmsdB + 2f) / 12f).coerceIn(0f, 1f)) }
                     override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {
-                        onListeningStateChanged(false)
-                        onRmsChanged(0f)
-                    }
+                    override fun onEndOfSpeech() { onListeningStateChanged(false); onRmsChanged(0f) }
                     override fun onError(error: Int) {
                         onListeningStateChanged(false)
                         onRmsChanged(0f)
@@ -120,18 +110,12 @@ class JarvisVoiceManager(
                     override fun onResults(results: Bundle?) {
                         onListeningStateChanged(false)
                         onRmsChanged(0f)
-                        val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()?.trim()
-                        if (!text.isNullOrBlank()) {
-                            onFinalResult(text)
-                        }
+                        val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+                        if (!text.isNullOrBlank()) onFinalResult(text)
                     }
                     override fun onPartialResults(partialResults: Bundle?) {
-                        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()?.trim()
-                        if (!partial.isNullOrBlank()) {
-                            onPartialResult(partial)
-                        }
+                        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+                        if (!partial.isNullOrBlank()) onPartialResult(partial)
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
@@ -159,6 +143,7 @@ class JarvisVoiceManager(
     fun speak(text: String) {
         mainHandler.post {
             if (isTtsReady && text.isNotBlank()) {
+                applyUserVoiceSettings(context, tts)
                 tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "JARVIS_TTS")
             }
         }
@@ -166,14 +151,8 @@ class JarvisVoiceManager(
 
     fun destroy() {
         mainHandler.post {
-            try {
-                speechRecognizer?.cancel()
-                speechRecognizer?.destroy()
-            } catch (_: Exception) {}
-            try {
-                tts?.stop()
-                tts?.shutdown()
-            } catch (_: Exception) {}
+            try { speechRecognizer?.cancel(); speechRecognizer?.destroy() } catch (_: Exception) {}
+            try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         }
     }
 }

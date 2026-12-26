@@ -49,21 +49,50 @@ object CommandRouter {
         return null
     }
 
-    /**
-     * activeAppPkg: foreground app right before JARVIS mic opened (e.g. "com.google.android.youtube").
-     */
     fun tryFastPath(spokenText: String, activeAppPkg: String = ""): BrainResponse? {
         val q = spokenText.lowercase().trim()
         if (q.isBlank()) return null
 
-        val pkgLower = activeAppPkg.lowercase()
-        val isYouTubeActive = pkgLower.contains("youtube")
+        // 1. Permanent Memory Commands (Phase 7)
+        val memSaveTriggers = listOf("yaad rakhna", "yaad rakho", "remember that", "remember ", "याद रखना", "याद रखो")
+        for (t in memSaveTriggers) {
+            val idx = q.indexOf(t)
+            if (idx != -1) {
+                val note = spokenText.substring(idx + t.length).trim()
+                if (note.length >= 2) {
+                    return BrainResponse("MEMORY_SAVE", message = note)
+                }
+            }
+        }
+        if (q.contains("memory clear") || q.contains("memory delete") || q.contains("मेमोरी क्लियर") || q.contains("मेमोरी डिलीट")) {
+            return BrainResponse("MEMORY_CLEAR")
+        }
+        if (q.contains("meri memory") || q.contains("kya yaad") || q.contains("मेरी मेमोरी") || q.contains("क्या याद")) {
+            return BrainResponse("MEMORY_LIST")
+        }
 
-        // 1. Instant WhatsApp Message Fast-Path (saves data + zero delay)
+        // 2. Live Screen Reader (Phase 7)
+        if (q.contains("screen padho") || q.contains("screen read") || q.contains("screen par kya") ||
+            q.contains("स्क्रीन पढ़ो") || q.contains("स्क्रीन पर क्या") || q.contains("ise samjhao") || q.contains("इसे समझाओ")
+        ) {
+            return BrainResponse("READ_SCREEN", message = spokenText)
+        }
+
+        // 3. Notification Voice Reply & Read Last Message (Phase 8)
+        if (q.contains("last message") || q.contains("message padho") || q.contains("लास्ट मैसेज") || q.contains("मैसेज पढ़ो")) {
+            return BrainResponse("NOTIF_READ_LAST")
+        }
+        val replyRegex = Regex("""(?i)^(?:(?:hey|ok|hi)\s+)?(?:jarvis|jarvish|जार्विस)?\s*(?:reply|jawab|रिप्लाई|जवाब)\s*(?:karo|kar\s+do|kardo|bhejo|do|करो|भेजो|दो)\s+(.+)$""")
+        val replyMatch = replyRegex.find(spokenText.trim())
+        if (replyMatch != null && replyMatch.groupValues[1].isNotBlank()) {
+            return BrainResponse("NOTIF_REPLY", message = replyMatch.groupValues[1].trim())
+        }
+
+        // 4. Instant WhatsApp Message Fast-Path
         val waFast = extractWhatsAppFastPath(spokenText)
         if (waFast != null) return waFast
 
-        // 2. YouTube Voice Comment
+        // 5. YouTube Voice Comment
         if (q.contains("comment karo") || q.contains("comment kar") || q.contains("comment likho") ||
             q.contains("कमेंट करो") || q.contains("कमेंट लिखो") || q.contains("comment post")
         ) {
@@ -75,41 +104,32 @@ object CommandRouter {
             }
         }
 
-        // 3. Explicit YouTube Search (when user names YouTube)
+        // 6. Explicit YouTube Search
         if (mentionsYouTube(q) &&
             !q.contains("auto scroll") && !q.contains("auto reel") &&
             !q.contains("ऑटो स्क्रॉल") && !q.contains("ऑटो रील")
         ) {
             val ytQuery = cleanSearchQuery(spokenText)
-            return if (ytQuery != null) {
-                BrainResponse("YOUTUBE_SEARCH", target = ytQuery)
-            } else {
-                BrainResponse("OPEN_APP", target = "youtube")
-            }
+            return if (ytQuery != null) BrainResponse("YOUTUBE_SEARCH", target = ytQuery)
+            else BrainResponse("OPEN_APP", target = "youtube")
         }
 
-        // 4. Context-Aware Search:
-        //    - If YouTube is currently open AND user didn't say "Chrome/Google", search INSIDE YouTube!
-        //    - Otherwise search in Chrome!
+        // 7. Context-Aware Search (YouTube active -> YouTube search; else Chrome)
+        val isYouTubeActive = activeAppPkg.lowercase().contains("youtube")
         val hasSearchWord = q.contains("search") || q.contains("सर्च") || q.contains("खोजो")
         val hasPlayWord = q.contains("play ") || q.contains("chalao") || q.contains("चलाओ") || q.contains("lagao") || q.contains("लगाओ")
         val mentionsOtherApp = q.contains("whatsapp") || q.contains("व्हाट्सएप") || q.contains("instagram") || q.contains("इंस्टाग्राम")
 
         if (isYouTubeActive && !mentionsChromeOrGoogle(q) && !mentionsOtherApp && (hasSearchWord || hasPlayWord)) {
             val query = cleanSearchQuery(spokenText)
-            if (query != null) {
-                return BrainResponse("YOUTUBE_SEARCH", target = query)
-            }
+            if (query != null) return BrainResponse("YOUTUBE_SEARCH", target = query)
         }
-
         if (hasSearchWord && !mentionsOtherApp) {
             val chromeQuery = cleanSearchQuery(spokenText)
-            if (chromeQuery != null) {
-                return BrainResponse("SEARCH_CHROME", target = chromeQuery)
-            }
+            if (chromeQuery != null) return BrainResponse("SEARCH_CHROME", target = chromeQuery)
         }
 
-        // 5. Smart Multi-Step Routines
+        // 8. Smart Routines
         if (q.contains("study mode") || q.contains("पढ़ाई मोड") || q.contains("padhai mode")) {
             val mins = Regex("\\d+").find(q)?.value ?: "25"
             return BrainResponse("STUDY_MODE", target = mins)
@@ -118,7 +138,7 @@ object CommandRouter {
             return BrainResponse("NIGHT_MODE")
         }
 
-        // 6. Auto-Scroll / Auto-Reel
+        // 9. Auto-Scroll / Auto-Reel
         val hasStopWord = q.contains("stop") || q.contains("band") || q.contains("बंद") || q.contains("रोक") || q.contains("rok") || q.contains("ruk")
         val hasAutoOrReelScroll = q.contains("auto scroll") || q.contains("autoscroll") ||
             q.contains("auto reel") || q.contains("autoreel") ||
@@ -133,9 +153,7 @@ object CommandRouter {
             (q.contains("ऑटो") && (q.contains("रील") || q.contains("स्क्रॉल") || q.contains("शॉर्ट")))
 
         if (hasAutoOrReelScroll) {
-            if (hasStopWord) {
-                return BrainResponse("AUTO_SCROLL_STOP", reply = "Auto reel scroll band kar diya hai.")
-            }
+            if (hasStopWord) return BrainResponse("AUTO_SCROLL_STOP", reply = "Auto reel scroll band kar diya hai.")
             val secs = Regex("\\d+").find(q)?.value ?: when {
                 q.contains("fast") || q.contains("jaldi") || q.contains("तेज") -> "6"
                 q.contains("slow") || q.contains("dheere") || q.contains("धीरे") -> "18"
@@ -146,53 +164,32 @@ object CommandRouter {
                 mentionsYouTube(q) || q.contains("short") -> "youtube"
                 else -> ""
             }
-            return BrainResponse(
-                action = "AUTO_SCROLL_START",
-                target = secs,
-                message = appHint,
-                reply = "Auto reel scroll chalu kar diya hai, har $secs second mein agla reel chalega."
-            )
+            return BrainResponse("AUTO_SCROLL_START", target = secs, message = appHint, reply = "Auto reel scroll chalu, har $secs second mein agla reel chalega.")
         }
 
         if (hasStopWord && (q.contains("scroll") || q.contains("स्क्रॉल") || q.contains("reel") || q.contains("रील"))) {
             return BrainResponse("AUTO_SCROLL_STOP", reply = "Auto scroll band kar diya hai.")
         }
 
-        // 7. Single Next / Previous Reel
+        // 10. Single Reel + Hardware Controls
         if (q.contains("next reel") || q.contains("agla reel") || q.contains("अगला रील") ||
             q.contains("अगला वीडियो") || q.contains("next video") || q.contains("next short") ||
             q.contains("अगला शॉर्ट") || q == "scroll" || q == "स्क्रॉल" || q.contains("scroll karo") || q.contains("स्क्रॉल करो")
-        ) {
-            return BrainResponse("SCROLL_NEXT")
-        }
+        ) return BrainResponse("SCROLL_NEXT")
 
         if (q.contains("previous reel") || q.contains("prev reel") || q.contains("pichhla reel") ||
             q.contains("pichla reel") || q.contains("पिछला रील") || q.contains("पिछला वीडियो") || q.contains("previous video")
-        ) {
-            return BrainResponse("SCROLL_PREV")
-        }
+        ) return BrainResponse("SCROLL_PREV")
 
-        // 8. Hardware & Navigation Controls
         if (q.contains("flashlight") || q.contains("torch") || q.contains("टॉर्च") || q.contains("फ्लैशलाइट")) {
             val off = q.contains("off") || q.contains("band") || q.contains("ऑफ") || q.contains("बंद")
             return BrainResponse(if (off) "FLASHLIGHT_OFF" else "FLASHLIGHT_ON")
         }
 
-        if (q.contains("battery") || q.contains("बैटरी")) {
-            return BrainResponse("BATTERY")
-        }
-
-        if (q == "back" || q == "back jao" || q == "बैक" || q == "बैक जाओ" || q == "वापस जाओ") {
-            return BrainResponse("NAV_BACK")
-        }
-
-        if (q == "home" || q == "home jao" || q == "होम" || q == "होम स्क्रीन") {
-            return BrainResponse("NAV_HOME")
-        }
-
-        if (q.contains("lock screen") || q.contains("screen lock") || q.contains("स्क्रीन लॉक") || q.contains("फोन लॉक")) {
-            return BrainResponse("LOCK_SCREEN")
-        }
+        if (q.contains("battery") || q.contains("बैटरी")) return BrainResponse("BATTERY")
+        if (q == "back" || q == "back jao" || q == "बैक" || q == "बैक जाओ" || q == "वापस जाओ") return BrainResponse("NAV_BACK")
+        if (q == "home" || q == "home jao" || q == "होम" || q == "होम स्क्रीन") return BrainResponse("NAV_HOME")
+        if (q.contains("lock screen") || q.contains("screen lock") || q.contains("स्क्रीन लॉक") || q.contains("फोन लॉक")) return BrainResponse("LOCK_SCREEN")
 
         return null
     }

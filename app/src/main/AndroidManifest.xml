@@ -30,18 +30,72 @@
 
     <application
         android:allowBackup="false"
+        android:icon="@drawable/ic_launcher_gojo"
+        android:roundIcon="@drawable/ic_launcher_gojo"
         android:label="JARVIS AI"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop">
+            android:launchMode="singleTop" />
+
+        <activity-alias
+            android:name=".IconGojo"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_gojo"
+            android:roundIcon="@drawable/ic_launcher_gojo"
+            android:label="JARVIS AI"
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".IconSharingan"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_sharingan"
+            android:roundIcon="@drawable/ic_launcher_sharingan"
+            android:label="JARVIS AI"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".IconJinwoo"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_jinwoo"
+            android:roundIcon="@drawable/ic_launcher_jinwoo"
+            android:label="JARVIS AI"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".IconIronman"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_ironman"
+            android:roundIcon="@drawable/ic_launcher_ironman"
+            android:label="JARVIS AI"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <activity
             android:name=".JarvisMiniListenActivity"
@@ -71,6 +125,16 @@
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/jarvis_accessibility_config" />
+        </service>
+
+        <service
+            android:name=".service.JarvisNotificationService"
+            android:exported="true"
+            android:label="JARVIS Notification Reader"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
         </service>
     </application>
 </manifest>
