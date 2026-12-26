@@ -61,26 +61,38 @@ import java.util.Locale
 data class ChatMessage(val sender: String, val text: String)
 
 class MainActivity : ComponentActivity() {
-    private val autoListenTrigger = mutableIntStateOf(0)
+    private val bgWhatsAppTrigger = mutableStateOf<Pair<String, String>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (intent?.getBooleanExtra("AUTO_LISTEN", false) == true) {
-            autoListenTrigger.intValue++
+        checkIncomingIntent(intent)
+        setContent {
+            JarvisMainScreen(
+                incomingWhatsApp = bgWhatsAppTrigger.value,
+                onConsumedWhatsApp = { bgWhatsAppTrigger.value = null }
+            )
         }
-        setContent { JarvisMainScreen(autoListenTrigger.intValue) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra("AUTO_LISTEN", false)) {
-            autoListenTrigger.intValue++
+        checkIncomingIntent(intent)
+    }
+
+    private fun checkIncomingIntent(intent: Intent?) {
+        val contact = intent?.getStringExtra("BG_WHATSAPP_CONTACT")
+        val msg = intent?.getStringExtra("BG_WHATSAPP_MSG")
+        if (!contact.isNullOrBlank()) {
+            bgWhatsAppTrigger.value = contact to (msg ?: "Hello")
         }
     }
 }
 
 @Composable
-fun JarvisMainScreen(autoListenSignal: Int) {
+fun JarvisMainScreen(
+    incomingWhatsApp: Pair<String, String>?,
+    onConsumedWhatsApp: () -> Unit
+) {
     val context = LocalContext.current
     val activity = context as? Activity
     val prefs = remember { context.getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE) }
@@ -101,6 +113,7 @@ fun JarvisMainScreen(autoListenSignal: Int) {
     val handsReady = JarvisHandsService.isConnected
     val autoScrolling = JarvisHandsService.isAutoScrolling
     val bgBubbleOn = JarvisOverlayService.isRunning
+    val wakeModeOn = JarvisOverlayService.isWakeMode
     val batteryPct = remember { phoneController.getBatteryLevel() }
     val timeNow = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date()) }
 
@@ -109,7 +122,7 @@ fun JarvisMainScreen(autoListenSignal: Int) {
             listOf(
                 ChatMessage(
                     "JARVIS",
-                    "Namaste Yogesh! JARVIS ULTRA online hai. Upar 'API KEY' mein apni Gemini key daalo, 'HANDS' aur 'BUBBLE' on karo — phir main Reels scroll, WhatsApp, study aur poora phone control karunga!"
+                    "Namaste Yogesh! True Background Mode ready hai. 'HEY JARVIS' ON karo — ab app band hone par bhi bina tap kiye 'Hey Jarvis next reel' bolkar control karo (Reels ki aawaz ignore hogi!)."
                 )
             )
         )
@@ -143,24 +156,57 @@ fun JarvisMainScreen(autoListenSignal: Int) {
         else reply("Contacts permission ke bina main contact nahi dhundh sakta.")
     }
 
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) reply("Mic permission mil gayi! Ab dubara tap karo.")
+        else liveTranscript = "Microphone permission zaroori hai."
+    }
+
+    fun ensureOverlayAndMic(): Boolean {
+        val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return false
+        }
+        if (!Settings.canDrawOverlays(context)) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            )
+            context.startActivity(intent)
+            reply("Pehle 'Display over other apps' allow karo, phir dobara tap karo.")
+            return false
+        }
+        return true
+    }
+
     fun toggleBackgroundBubble() {
         if (JarvisOverlayService.isRunning) {
             context.stopService(Intent(context, JarvisOverlayService::class.java))
-            reply("Background Floating Bubble band kar diya hai.")
+            reply("Background Bubble band kar diya hai.")
         } else {
-            if (!Settings.canDrawOverlays(context)) {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:${context.packageName}")
-                )
-                context.startActivity(intent)
-                reply("Pehle 'Display over other apps' allow karo, phir dobara BUBBLE dabao.")
-            } else {
-                val svc = Intent(context, JarvisOverlayService::class.java)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(svc)
-                else context.startService(svc)
-                reply("Background Floating Arc Reactor on ho gaya! Ab kisi bhi app se 1-tap mein mujhe bula sakte ho.")
-            }
+            if (!ensureOverlayAndMic()) return
+            val svc = Intent(context, JarvisOverlayService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(svc)
+            else context.startService(svc)
+            reply("Background Bubble ON! Ab bubble par 1 tap se bina UI khole command do, aur Long Press se app kholo.")
+        }
+    }
+
+    fun toggleHandsFreeWake() {
+        if (!ensureOverlayAndMic()) return
+        val nextEnable = !JarvisOverlayService.isWakeMode
+        val svc = Intent(context, JarvisOverlayService::class.java).apply {
+            action = JarvisOverlayService.ACTION_SET_WAKE
+            putExtra("ENABLE", nextEnable)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(svc)
+        else context.startService(svc)
+        if (nextEnable) {
+            messages = messages + ChatMessage("JARVIS", "Hands-Free 'Hey Jarvis' Mode ON! Ab app minimize karo aur bina tap kiye 'Hey Jarvis next reel' bolo.")
+        } else {
+            reply("Hands-Free 'Hey Jarvis' Mode band kar diya.")
         }
     }
 
@@ -169,7 +215,7 @@ fun JarvisMainScreen(autoListenSignal: Int) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
-        reply("Accessibility settings mein 'JARVIS Autonomous Hands' ko ON kar do — phir main Reels scroll aur tap kar paunga.")
+        reply("Accessibility settings mein 'JARVIS Autonomous Hands' ko ON kar do.")
     }
 
     fun prepareWhatsAppMessage(contactName: String, msgText: String) {
@@ -189,12 +235,19 @@ fun JarvisMainScreen(autoListenSignal: Int) {
             matches.size == 1 -> {
                 val m = matches.first()
                 pendingWhatsApp = PendingWhatsAppAction(m.name, m.phone, finalMsg)
-                reply("Kya main ${m.name} ko ye WhatsApp bheju: '$finalMsg'? Screen par Confirm dabao.")
+                reply("Kya main ${m.name} ko ye WhatsApp bheju: '$finalMsg'? Confirm dabao.")
             }
             else -> {
                 val names = matches.take(3).joinToString(", ") { it.name }
                 reply("Ek se zyada contacts mile: $names. Sahi poora naam bolo.")
             }
+        }
+    }
+
+    LaunchedEffect(incomingWhatsApp) {
+        if (incomingWhatsApp != null) {
+            prepareWhatsAppMessage(incomingWhatsApp.first, incomingWhatsApp.second)
+            onConsumedWhatsApp()
         }
     }
 
@@ -225,19 +278,19 @@ fun JarvisMainScreen(autoListenSignal: Int) {
                 if (hands == null) { openAccessibilitySettings(); return }
                 reply(res.reply.ifBlank { "Agla reel chala raha hoon." })
                 activity?.moveTaskToBack(true)
-                uiHandler.postDelayed({ hands.scrollNextReel() }, 650)
+                uiHandler.postDelayed({ hands.scrollNextReel() }, 600)
             }
             "SCROLL_PREV" -> {
                 if (hands == null) { openAccessibilitySettings(); return }
                 reply(res.reply.ifBlank { "Pichhla reel dikha raha hoon." })
                 activity?.moveTaskToBack(true)
-                uiHandler.postDelayed({ hands.scrollPrevReel() }, 650)
+                uiHandler.postDelayed({ hands.scrollPrevReel() }, 600)
             }
             "AUTO_SCROLL_START" -> {
                 if (hands == null) { openAccessibilitySettings(); return }
                 val secs = res.target.toIntOrNull() ?: 12
                 hands.startAutoScroll(secs)
-                reply(res.reply.ifBlank { "Auto-scroll chalu kar diya hai! Har $secs second mein agla reel chalega." })
+                reply(res.reply.ifBlank { "Auto-scroll chalu! Har $secs second mein agla reel chalega." })
                 activity?.moveTaskToBack(true)
             }
             "AUTO_SCROLL_STOP" -> {
@@ -251,12 +304,12 @@ fun JarvisMainScreen(autoListenSignal: Int) {
                 uiHandler.postDelayed({
                     val ok = hands.tapByText(target)
                     if (!ok) voiceManager?.speak("Screen par '$target' button nahi mila.")
-                }, 650)
+                }, 600)
             }
             "NAV_BACK" -> {
                 if (hands == null) { openAccessibilitySettings(); return }
                 activity?.moveTaskToBack(true)
-                uiHandler.postDelayed({ hands.pressBack() }, 400)
+                uiHandler.postDelayed({ hands.pressBack() }, 350)
             }
             "NAV_HOME" -> {
                 if (hands == null) { openAccessibilitySettings(); return }
@@ -300,22 +353,7 @@ fun JarvisMainScreen(autoListenSignal: Int) {
                     .replace("kholo", "").replace("खोलो", "").replace("app", "").trim()
                 executeBrainAction(BrainResponse("OPEN_APP", target = app))
             }
-            q.contains("whatsapp") || q.contains("व्हाट्सएप") -> {
-                val contact = when {
-                    q.contains(" ko ") -> q.substringBefore(" ko ").trim().split(" ").lastOrNull() ?: ""
-                    q.contains(" को ") -> q.substringBefore(" को ").trim().split(" ").lastOrNull() ?: ""
-                    else -> ""
-                }
-                val msg = when {
-                    q.contains(" ki ") -> q.substringAfter(" ki ").trim()
-                    q.contains(" कि ") -> q.substringAfter(" कि ").trim()
-                    q.contains("bhejo ") -> q.substringAfter("bhejo ").trim()
-                    q.contains("भेजो ") -> q.substringAfter("भेजो ").trim()
-                    else -> "Hello"
-                }
-                executeBrainAction(BrainResponse("WHATSAPP_TEXT", target = contact, message = msg))
-            }
-            else -> reply("Full AI Brain on karne ke liye upar 'API KEY' button dabao aur apni Google AI Studio Gemini key paste karo!")
+            else -> reply("Full AI Brain on karne ke liye upar 'API KEY' button dabao aur apni Gemini key paste karo!")
         }
     }
 
@@ -350,21 +388,6 @@ fun JarvisMainScreen(autoListenSignal: Int) {
         onDispose { manager.destroy() }
     }
 
-    LaunchedEffect(autoListenSignal) {
-        if (autoListenSignal > 0) {
-            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            if (granted) voiceManager?.startListening()
-        }
-    }
-
-    val micPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) voiceManager?.startListening()
-        else liveTranscript = "Microphone permission zaroori hai."
-    }
-
-    // Gemini API Key Settings Dialog
     if (showApiDialog) {
         var tempKey by remember { mutableStateOf(apiKey) }
         var tempModel by remember { mutableStateOf(preferredModel) }
@@ -376,7 +399,7 @@ fun JarvisMainScreen(autoListenSignal: Int) {
             title = { Text("Gemini AI Brain Setup", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Apni Google AI Studio API Key yahan paste karo (sirf tumhare phone mein safe rahegi):", fontSize = 12.sp, color = Color(0xFF7AD7F0))
+                    Text("Apni Google AI Studio API Key yahan paste karo:", fontSize = 12.sp, color = Color(0xFF7AD7F0))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -422,7 +445,7 @@ fun JarvisMainScreen(autoListenSignal: Int) {
                             .putString("gemini_model", preferredModel)
                             .apply()
                         showApiDialog = false
-                        reply("Gemini AI Brain activate ho gaya hai Yogesh! Ab mujhse kuch bhi poocho ya phone control karwao.")
+                        reply("Gemini AI Brain activate ho gaya hai Yogesh!")
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E5FF), contentColor = Color(0xFF030712))
                 ) { Text("Save Key") }
@@ -433,7 +456,6 @@ fun JarvisMainScreen(autoListenSignal: Int) {
         )
     }
 
-    // Mandatory WhatsApp Confirmation Dialog
     pendingWhatsApp?.let { action ->
         AlertDialog(
             onDismissRequest = { pendingWhatsApp = null },
@@ -472,7 +494,6 @@ fun JarvisMainScreen(autoListenSignal: Int) {
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(Color(0xFF020611), Color(0xFF061529), Color(0xFF020611))))
     ) {
-        // Holographic Corner HUD Brackets
         Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
             val c = Color(0xFF00E5FF).copy(alpha = 0.42f)
             val len = 36f
@@ -510,11 +531,12 @@ fun JarvisMainScreen(autoListenSignal: Int) {
                     "LISTENING" -> "● LISTENING (MIC ACTIVE)"
                     "THINKING" -> "● GEMINI BRAIN THINKING..."
                     "SPEAKING" -> "● SPEAKING..."
-                    else -> if (apiKey.isNotBlank()) "● ULTRA MARK IV • AI ONLINE" else "● MARK IV • ADD API KEY"
+                    else -> if (wakeModeOn) "● HANDS-FREE 'HEY JARVIS' ACTIVE" else if (apiKey.isNotBlank()) "● ULTRA MARK IV • AI ONLINE" else "● MARK IV • ADD API KEY"
                 },
-                color = when (jarvisState) {
-                    "LISTENING" -> Color(0xFF00FFB2)
-                    "THINKING" -> Color(0xFFFFB703)
+                color = when {
+                    jarvisState == "LISTENING" -> Color(0xFF00FFB2)
+                    jarvisState == "THINKING" -> Color(0xFFFFB703)
+                    wakeModeOn -> Color(0xFFA855F7)
                     else -> Color(0xFF7AD7F0)
                 },
                 fontSize = 10.sp,
@@ -546,11 +568,17 @@ fun JarvisMainScreen(autoListenSignal: Int) {
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Pro Control Chips
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                item {
+                    HudChip(
+                        label = if (wakeModeOn) "HEY JARVIS: ON" else "HEY JARVIS: OFF",
+                        active = wakeModeOn,
+                        onClick = { toggleHandsFreeWake() }
+                    )
+                }
                 item {
                     HudChip(
                         label = if (apiKey.isNotBlank()) "BRAIN: ON" else "API KEY",
@@ -582,7 +610,6 @@ fun JarvisMainScreen(autoListenSignal: Int) {
                         }
                     )
                 }
-                item { HudChip("TORCH", false) { executeBrainAction(BrainResponse("FLASHLIGHT_ON")) } }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
