@@ -1,0 +1,118 @@
+package com.yogesh.jarvis.ai
+
+object CommandRouter {
+
+    fun extractChromeSearchQuery(spokenText: String): String? {
+        val q = spokenText.lowercase().trim()
+        val hasSearchWord = q.contains("search") || q.contains("सर्च") || q.contains("खोजो")
+        val mentionsOtherApp = q.contains("youtube") || q.contains("यूट्यूब") || q.contains("युटुब") ||
+            q.contains("whatsapp") || q.contains("व्हाट्सएप") || q.contains("instagram") || q.contains("इंस्टाग्राम")
+        if (!hasSearchWord || mentionsOtherApp) return null
+
+        val filler = setOf(
+            "hey", "ok", "hi", "jarvis", "जार्विस", "chrome", "क्रोम", "google", "गूगल",
+            "pe", "par", "mein", "me", "on", "in", "पे", "पर", "में",
+            "search", "सर्च", "खोजो", "karo", "करो", "kar", "कर", "do", "दो", "kardo", "करदो",
+            "please", "plz", "mere", "liye", "मेरे", "लिए"
+        )
+        val words = spokenText.trim().split(Regex("\\s+")).filter { w ->
+            val clean = w.lowercase().trim(',', '.', '?', '!')
+            clean.isNotBlank() && clean !in filler
+        }
+        return words.joinToString(" ").trim().ifBlank { null }
+    }
+
+    /**
+     * Instant local fast-path for phone controls, Chrome search, and Reels/Shorts auto-scroll.
+     * Returns null when the query should be handled by Gemini AI Brain.
+     */
+    fun tryFastPath(spokenText: String): BrainResponse? {
+        val q = spokenText.lowercase().trim()
+        if (q.isBlank()) return null
+
+        // 1. Direct Unfiltered Chrome Search
+        val chromeQuery = extractChromeSearchQuery(spokenText)
+        if (chromeQuery != null) {
+            return BrainResponse("SEARCH_CHROME", target = chromeQuery)
+        }
+
+        // 2. Auto-Scroll / Auto-Reel (STOP or START)
+        val hasStopWord = q.contains("stop") || q.contains("band") || q.contains("बंद") || q.contains("रोक") || q.contains("rok") || q.contains("ruk")
+        val hasAutoOrReelScroll = q.contains("auto scroll") || q.contains("autoscroll") ||
+            q.contains("auto reel") || q.contains("autoreel") ||
+            q.contains("auto short") || q.contains("ऑटो स्क्रॉल") ||
+            q.contains("ऑटो रील") || q.contains("ऑटो शॉर्ट") ||
+            q.contains("reel scroll") || q.contains("reels scroll") ||
+            q.contains("रील स्क्रॉल") || q.contains("khud scroll") ||
+            q.contains("apne aap scroll") || q.contains("apne aap reel") ||
+            q.contains("scroll chalu") || q.contains("स्क्रॉल चालू") ||
+            q.contains("reel chalu") || q.contains("रील चालू") ||
+            (q.contains("auto") && (q.contains("reel") || q.contains("scroll") || q.contains("short"))) ||
+            (q.contains("ऑटो") && (q.contains("रील") || q.contains("स्क्रॉल") || q.contains("शॉर्ट")))
+
+        if (hasAutoOrReelScroll) {
+            if (hasStopWord) {
+                return BrainResponse("AUTO_SCROLL_STOP", reply = "Auto reel scroll band kar diya hai.")
+            }
+            val secs = Regex("\\d+").find(q)?.value ?: when {
+                q.contains("fast") || q.contains("jaldi") || q.contains("तेज") -> "6"
+                q.contains("slow") || q.contains("dheere") || q.contains("धीरे") -> "18"
+                else -> "10"
+            }
+            val appHint = when {
+                q.contains("instagram") || q.contains("insta") || q.contains("इंस्टा") -> "instagram"
+                q.contains("youtube") || q.contains("short") || q.contains("यूट्यूब") || q.contains("युटुब") -> "youtube"
+                else -> ""
+            }
+            return BrainResponse(
+                action = "AUTO_SCROLL_START",
+                target = secs,
+                message = appHint,
+                reply = "Auto reel scroll chalu kar diya hai, har $secs second mein agla reel chalega."
+            )
+        }
+
+        // Stop scroll even if user just says "scroll band karo" / "reels roko"
+        if (hasStopWord && (q.contains("scroll") || q.contains("स्क्रॉल") || q.contains("reel") || q.contains("रील"))) {
+            return BrainResponse("AUTO_SCROLL_STOP", reply = "Auto scroll band kar diya hai.")
+        }
+
+        // 3. Single Next / Previous Reel
+        if (q.contains("next reel") || q.contains("agla reel") || q.contains("अगला रील") ||
+            q.contains("अगला वीडियो") || q.contains("next video") || q.contains("next short") ||
+            q.contains("अगला शॉर्ट") || q == "scroll" || q == "स्क्रॉल" || q.contains("scroll karo") || q.contains("स्क्रॉल करो")
+        ) {
+            return BrainResponse("SCROLL_NEXT")
+        }
+
+        if (q.contains("previous reel") || q.contains("prev reel") || q.contains("pichhla reel") ||
+            q.contains("pichla reel") || q.contains("पिछला रील") || q.contains("पिछला वीडियो") || q.contains("previous video")
+        ) {
+            return BrainResponse("SCROLL_PREV")
+        }
+
+        // 4. Instant Hardware & Navigation Controls
+        if (q.contains("flashlight") || q.contains("torch") || q.contains("टॉर्च") || q.contains("फ्लैशलाइट")) {
+            val off = q.contains("off") || q.contains("band") || q.contains("ऑफ") || q.contains("बंद")
+            return BrainResponse(if (off) "FLASHLIGHT_OFF" else "FLASHLIGHT_ON")
+        }
+
+        if (q.contains("battery") || q.contains("बैटरी")) {
+            return BrainResponse("BATTERY")
+        }
+
+        if (q == "back" || q == "back jao" || q == "बैक" || q == "बैक जाओ" || q == "वापस जाओ") {
+            return BrainResponse("NAV_BACK")
+        }
+
+        if (q == "home" || q == "home jao" || q == "होम" || q == "होम स्क्रीन") {
+            return BrainResponse("NAV_HOME")
+        }
+
+        if (q.contains("lock screen") || q.contains("screen lock") || q.contains("स्क्रीन लॉक") || q.contains("फोन लॉक")) {
+            return BrainResponse("LOCK_SCREEN")
+        }
+
+        return null
+    }
+}

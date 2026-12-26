@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Path
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -19,12 +20,17 @@ class JarvisHandsService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var autoScrollRunnable: Runnable? = null
+
     private var lastVolDownTime = 0L
+    private var volKeyDown = false
+    private var singleVolRunnable: Runnable? = null
+    private var holdVolRunnable: Runnable? = null
 
     companion object {
         var instance: JarvisHandsService? = null
         var isConnected by mutableStateOf(false)
         var isAutoScrolling by mutableStateOf(false)
+        var onAutoScrollChanged: ((Boolean) -> Unit)? = null
     }
 
     override fun onServiceConnected() {
@@ -36,27 +42,80 @@ class JarvisHandsService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
 
+    private fun lowerVolumeOneStep() {
+        try {
+            val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+            audio.adjustSuggestedStreamVolume(
+                AudioManager.ADJUST_LOWER,
+                AudioManager.USE_DEFAULT_STREAM_TYPE,
+                AudioManager.FLAG_SHOW_UI
+            )
+        } catch (_: Exception) {}
+    }
+
+    private fun clearVolumeCallbacks() {
+        singleVolRunnable?.let { handler.removeCallbacks(it) }
+        holdVolRunnable?.let { handler.removeCallbacks(it) }
+        singleVolRunnable = null
+        holdVolRunnable = null
+    }
+
     override fun onKeyEvent(event: KeyEvent?): Boolean {
-        if (event != null && event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && event.action == KeyEvent.ACTION_DOWN) {
-            val now = System.currentTimeMillis()
-            if (now - lastVolDownTime in 80L..450L) {
-                lastVolDownTime = 0L
-                val svc = Intent(this, JarvisOverlayService::class.java).apply {
-                    action = JarvisOverlayService.ACTION_OPEN_MIC
+        if (event != null && event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    if (event.repeatCount > 0) return true
+                    volKeyDown = true
+                    val now = System.currentTimeMillis()
+                    if (now - lastVolDownTime in 40L..340L) {
+                        lastVolDownTime = 0L
+                        clearVolumeCallbacks()
+                        val svc = Intent(this, JarvisOverlayService::class.java).apply {
+                            action = JarvisOverlayService.ACTION_OPEN_MIC
+                        }
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc)
+                            else startService(svc)
+                        } catch (_: Exception) {}
+                        return true
+                    }
+
+                    lastVolDownTime = now
+                    clearVolumeCallbacks()
+
+                    val single = Runnable {
+                        lowerVolumeOneStep()
+                        singleVolRunnable = null
+                    }
+                    singleVolRunnable = single
+                    handler.postDelayed(single, 340L)
+
+                    val hold = object : Runnable {
+                        override fun run() {
+                            if (volKeyDown) {
+                                lowerVolumeOneStep()
+                                handler.postDelayed(this, 130L)
+                            }
+                        }
+                    }
+                    holdVolRunnable = hold
+                    handler.postDelayed(hold, 450L)
+                    return true
                 }
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc)
-                    else startService(svc)
-                } catch (_: Exception) {}
-                return true
+                KeyEvent.ACTION_UP -> {
+                    volKeyDown = false
+                    holdVolRunnable?.let { handler.removeCallbacks(it) }
+                    holdVolRunnable = null
+                    return true
+                }
             }
-            lastVolDownTime = now
         }
         return super.onKeyEvent(event)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         stopAutoScroll()
+        clearVolumeCallbacks()
         isConnected = false
         instance = null
         return super.onUnbind(intent)
@@ -64,47 +123,60 @@ class JarvisHandsService : AccessibilityService() {
 
     override fun onDestroy() {
         stopAutoScroll()
+        clearVolumeCallbacks()
         isConnected = false
         instance = null
         super.onDestroy()
     }
 
     private fun performSwipe(startYRatio: Float, endYRatio: Float) {
-        val dm = resources.displayMetrics
-        val x = dm.widthPixels / 2f
-        val startY = dm.heightPixels * startYRatio
-        val endY = dm.heightPixels * endYRatio
-        val path = Path().apply {
-            moveTo(x, startY)
-            lineTo(x, endY)
+        handler.post {
+            try {
+                val dm = resources.displayMetrics
+                val x = dm.widthPixels * 0.52f
+                val startY = dm.heightPixels * startYRatio
+                val endY = dm.heightPixels * endYRatio
+                val path = Path().apply {
+                    moveTo(x, startY)
+                    lineTo(x, endY)
+                }
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 260L)
+                val gesture = GestureDescription.Builder().addStroke(stroke).build()
+                dispatchGesture(gesture, null, null)
+            } catch (_: Exception) {}
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 280L)
-        val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        dispatchGesture(gesture, null, null)
     }
 
-    fun scrollNextReel() = performSwipe(0.78f, 0.22f)
-    fun scrollPrevReel() = performSwipe(0.25f, 0.78f)
+    fun scrollNextReel() = performSwipe(0.76f, 0.20f)
+    fun scrollPrevReel() = performSwipe(0.24f, 0.78f)
 
-    fun startAutoScroll(intervalSeconds: Int = 12) {
-        stopAutoScroll()
-        val safeInterval = intervalSeconds.coerceIn(4, 60) * 1000L
-        isAutoScrolling = true
-        val runnable = object : Runnable {
-            override fun run() {
-                if (!isAutoScrolling) return
-                scrollNextReel()
-                handler.postDelayed(this, safeInterval)
+    fun startAutoScroll(intervalSeconds: Int = 10, initialDelayMs: Long = 2000L) {
+        handler.post {
+            stopAutoScrollInternal()
+            val safeInterval = intervalSeconds.coerceIn(3, 60) * 1000L
+            isAutoScrolling = true
+            onAutoScrollChanged?.invoke(true)
+            val runnable = object : Runnable {
+                override fun run() {
+                    if (!isAutoScrolling) return
+                    scrollNextReel()
+                    handler.postDelayed(this, safeInterval)
+                }
             }
+            autoScrollRunnable = runnable
+            handler.postDelayed(runnable, initialDelayMs)
         }
-        autoScrollRunnable = runnable
-        handler.postDelayed(runnable, 2500L)
     }
 
-    fun stopAutoScroll() {
+    private fun stopAutoScrollInternal() {
         isAutoScrolling = false
         autoScrollRunnable?.let { handler.removeCallbacks(it) }
         autoScrollRunnable = null
+        onAutoScrollChanged?.invoke(false)
+    }
+
+    fun stopAutoScroll() {
+        handler.post { stopAutoScrollInternal() }
     }
 
     private fun findNodeByTextRecursive(
@@ -161,9 +233,6 @@ class JarvisHandsService : AccessibilityService() {
         return clickNodeOrParent(match)
     }
 
-    /**
-     * Works directly on open WhatsApp screens (including Locked / Hidden chats where number isn't in Contacts).
-     */
     fun openChatAndTypeOnScreen(
         targetName: String,
         message: String,
@@ -180,7 +249,6 @@ class JarvisHandsService : AccessibilityService() {
             val existingEdit = findEditableNode(root)
             val nameNode = findNodeByTextRecursive(root, queryLower, skipEditText = true)
 
-            // Case 1: Already inside the target chat
             if (existingEdit != null && nameNode != null) {
                 val args = Bundle().apply {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, message)
@@ -193,7 +261,6 @@ class JarvisHandsService : AccessibilityService() {
                 }
             }
 
-            // Case 2: Chat list / Hidden chats screen is open -> tap the chat row then type message
             if (nameNode != null && clickNodeOrParent(nameNode)) {
                 handler.postDelayed({
                     val newRoot = rootInActiveWindow

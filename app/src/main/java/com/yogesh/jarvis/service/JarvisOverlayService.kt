@@ -15,13 +15,12 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
@@ -37,8 +36,10 @@ import com.yogesh.jarvis.MainActivity
 import com.yogesh.jarvis.actions.PhoneController
 import com.yogesh.jarvis.actions.WhatsAppController
 import com.yogesh.jarvis.ai.BrainResponse
+import com.yogesh.jarvis.ai.CommandRouter
 import com.yogesh.jarvis.ai.GeminiBrain
-import java.util.Locale
+import com.yogesh.jarvis.voice.JarvisVoiceManager
+import com.yogesh.jarvis.voice.VoskWakeEngine
 import kotlin.math.abs
 
 class JarvisOverlayService : Service() {
@@ -48,32 +49,25 @@ class JarvisOverlayService : Service() {
     private var bubbleView: TextView? = null
     private var bubbleBg: GradientDrawable? = null
 
-    private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
 
     private lateinit var phoneController: PhoneController
     private lateinit var whatsAppController: WhatsAppController
     private lateinit var geminiBrain: GeminiBrain
+    private lateinit var voskWakeEngine: VoskWakeEngine
     private lateinit var audioManager: AudioManager
     private var focusRequest: AudioFocusRequest? = null
 
     private var isTakingCommand = false
     private var isDestroyed = false
-    private var shownBgErrorToast = false
+    private var lastBubbleTapTime = 0L
     private val bgHistory = mutableListOf<Pair<String, String>>()
-
-    private val wakeWatchdog = Runnable {
-        if (!isDestroyed && isWakeMode && !isTakingCommand) {
-            stopRecognizer()
-            updateBubbleVisual("WAKE")
-            scheduleWakeListening(700L)
-        }
-    }
 
     companion object {
         var isRunning by mutableStateOf(false)
         var isWakeMode by mutableStateOf(false)
+        var wakeStatus by mutableStateOf("")
         const val CHANNEL_ID = "jarvis_bg_channel"
         const val ACTION_SET_WAKE = "com.yogesh.jarvis.SET_WAKE"
         const val ACTION_BG_COMMAND = "com.yogesh.jarvis.BG_COMMAND"
@@ -90,7 +84,15 @@ class JarvisOverlayService : Service() {
         phoneController = PhoneController(this)
         whatsAppController = WhatsAppController(this)
         geminiBrain = GeminiBrain()
+        voskWakeEngine = VoskWakeEngine(this)
         audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+
+        JarvisHandsService.onAutoScrollChanged = { active ->
+            mainHandler.post {
+                if (active) updateBubbleVisual("AUTO")
+                else updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
+            }
+        }
 
         initTts()
         startForegroundNotification()
@@ -104,6 +106,7 @@ class JarvisOverlayService : Service() {
                 setWakeModeEnabled(enable)
             }
             ACTION_OPEN_MIC -> {
+                vibrateQuick()
                 launchTransparentMiniMic()
             }
             ACTION_BG_COMMAND -> {
@@ -123,35 +126,49 @@ class JarvisOverlayService : Service() {
         return START_STICKY
     }
 
+    private fun vibrateQuick() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                vm.defaultVibrator.vibrate(VibrationEffect.createOneShot(55, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                val v = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    v.vibrate(VibrationEffect.createOneShot(55, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    v.vibrate(55)
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
     private fun resetToStandby() {
         abandonMediaDuck()
-        updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
-        if (isWakeMode) scheduleWakeListening(700L)
+        if (JarvisHandsService.isAutoScrolling) {
+            updateBubbleVisual("AUTO")
+        } else {
+            updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
+        }
+        if (isWakeMode && !isTakingCommand && !isDestroyed) {
+            mainHandler.postDelayed({ startOfflineWakeListener() }, 350L)
+        }
     }
 
     private fun initTts() {
         tts = TextToSpeech(applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 try {
-                    val res = tts?.setLanguage(Locale("hi", "IN"))
-                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                        tts?.setLanguage(Locale("en", "IN"))
-                    }
-                    tts?.setSpeechRate(1.02f)
-                    tts?.setPitch(0.96f)
+                    JarvisVoiceManager.configureBestHindiVoice(tts)
+                    tts?.setSpeechRate(1.03f)
+                    tts?.setPitch(0.95f)
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
                             mainHandler.post { updateBubbleVisual("SPEAKING") }
                         }
                         override fun onDone(utteranceId: String?) {
-                            mainHandler.post {
-                                if (utteranceId == "WAKE_ACK") {
-                                    abandonMediaDuck()
-                                    launchTransparentMiniMic()
-                                } else {
-                                    resetToStandby()
-                                }
-                            }
+                            mainHandler.post { resetToStandby() }
                         }
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
@@ -164,15 +181,16 @@ class JarvisOverlayService : Service() {
         }
     }
 
-    private fun speakBg(text: String, utteranceId: String = "REPLY") {
+    private fun speakBg(text: String) {
         mainHandler.post {
             if (text.isBlank()) {
                 resetToStandby()
                 return@post
             }
+            voskWakeEngine.stop()
             if (isTtsReady) {
                 duckMediaForTts()
-                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "REPLY")
             } else {
                 Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
                 resetToStandby()
@@ -216,19 +234,55 @@ class JarvisOverlayService : Service() {
         } catch (_: Exception) {}
     }
 
+    private fun startOfflineWakeListener() {
+        if (isDestroyed || !isWakeMode || isTakingCommand) return
+        voskWakeEngine.start(
+            onStatus = { status ->
+                wakeStatus = status
+                if (status.contains("%")) {
+                    updateBubbleVisual("DOWNLOAD")
+                } else if (status.contains("ACTIVE")) {
+                    updateBubbleVisual(if (JarvisHandsService.isAutoScrolling) "AUTO" else "WAKE")
+                }
+            },
+            onWakeDetected = {
+                if (!isDestroyed && isWakeMode && !isTakingCommand) {
+                    vibrateQuick()
+                    launchTransparentMiniMic()
+                }
+            },
+            onError = { err ->
+                wakeStatus = err
+                Toast.makeText(applicationContext, err, Toast.LENGTH_LONG).show()
+                isWakeMode = false
+                updateBubbleVisual("IDLE")
+            }
+        )
+    }
+
     private fun setWakeModeEnabled(enable: Boolean) {
         isWakeMode = enable
-        shownBgErrorToast = false
         mainHandler.removeCallbacksAndMessages(null)
         if (enable) {
             isTakingCommand = false
             updateBubbleVisual("WAKE")
-            speakBg("Hey Jarvis active hai. Kisi bhi screen par 2 baar Volume Down dabakar bhi bol sakte ho.", "REPLY")
+            if (voskWakeEngine.isModelInstalled()) {
+                speakBg("Offline Hey Jarvis active hai!")
+            } else {
+                wakeStatus = "Downloading Offline Wake AI..."
+                Toast.makeText(
+                    applicationContext,
+                    "Offline 'Hey Jarvis' AI download ho raha hai (36 MB, bas 1 baar)...",
+                    Toast.LENGTH_LONG
+                ).show()
+                startOfflineWakeListener()
+            }
         } else {
             isTakingCommand = false
-            stopRecognizer()
+            wakeStatus = ""
+            voskWakeEngine.stop()
             abandonMediaDuck()
-            updateBubbleVisual("IDLE")
+            updateBubbleVisual(if (JarvisHandsService.isAutoScrolling) "AUTO" else "IDLE")
         }
     }
 
@@ -252,8 +306,8 @@ class JarvisOverlayService : Service() {
         )
 
         val notification = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("J.A.R.V.I.S Background Active")
-            .setContentText("Tap Bubble ya 2x Volume Down = Mini Mic")
+            .setContentTitle("J.A.R.V.I.S ULTRA Active")
+            .setContentText("Bolo 'Hey Jarvis', Tap Bubble, ya 2x Volume Down")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(pi)
             .setOngoing(true)
@@ -282,22 +336,25 @@ class JarvisOverlayService : Service() {
 
     private fun launchTransparentMiniMic() {
         mainHandler.post {
-            mainHandler.removeCallbacks(wakeWatchdog)
             isTakingCommand = true
-            stopRecognizer()
+            voskWakeEngine.stop()
             try { tts?.stop() } catch (_: Exception) {}
             updateBubbleVisual("LISTENING")
 
-            try {
-                val intent = Intent(this, JarvisMiniListenActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
+            // Give 120ms for hardware AudioRecord release before opening SpeechRecognizer
+            mainHandler.postDelayed({
+                if (isDestroyed) return@postDelayed
+                try {
+                    val intent = Intent(this, JarvisMiniListenActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
+                    }
+                    startActivity(intent)
+                } catch (e: Exception) {
+                    isTakingCommand = false
+                    resetToStandby()
+                    Toast.makeText(this, "Mini mic open nahi ho paya", Toast.LENGTH_SHORT).show()
                 }
-                startActivity(intent)
-            } catch (e: Exception) {
-                isTakingCommand = false
-                resetToStandby()
-                Toast.makeText(this, "Mini mic open nahi ho paya", Toast.LENGTH_SHORT).show()
-            }
+            }, 120L)
         }
     }
 
@@ -315,7 +372,7 @@ class JarvisOverlayService : Service() {
 
         val bubble = TextView(this).apply {
             text = "J"
-            textSize = 19f
+            textSize = 18f
             setTextColor(Color.parseColor("#00E5FF"))
             gravity = Gravity.CENTER
             background = bg
@@ -367,7 +424,16 @@ class JarvisOverlayService : Service() {
                             }
                             startActivity(intent)
                         } else {
-                            launchTransparentMiniMic()
+                            val now = System.currentTimeMillis()
+                            if (JarvisHandsService.isAutoScrolling && (now - lastBubbleTapTime < 450L)) {
+                                lastBubbleTapTime = 0L
+                                JarvisHandsService.instance?.stopAutoScroll()
+                                Toast.makeText(this, "Auto-Reel Stopped", Toast.LENGTH_SHORT).show()
+                            } else {
+                                lastBubbleTapTime = now
+                                vibrateQuick()
+                                launchTransparentMiniMic()
+                            }
                         }
                     }
                     true
@@ -383,178 +449,37 @@ class JarvisOverlayService : Service() {
     private fun updateBubbleVisual(mode: String) {
         mainHandler.post {
             val density = resources.displayMetrics.density
-            val (hex, label) = when (mode) {
-                "LISTENING" -> "#00FFB2" to "●"
-                "THINKING" -> "#FFB703" to "..."
-                "SPEAKING" -> "#38BDF8" to "♪"
-                "WAKE" -> "#A855F7" to "J"
-                else -> "#00E5FF" to "J"
+            val (hex, label, sizeSp) = when (mode) {
+                "LISTENING" -> Triple("#00FFB2", "●", 20f)
+                "THINKING" -> Triple("#FFB703", "...", 18f)
+                "SPEAKING" -> Triple("#38BDF8", "♪", 19f)
+                "AUTO" -> Triple("#22C55E", "AUTO", 11f)
+                "DOWNLOAD" -> Triple("#FFB703", "DL", 13f)
+                "WAKE" -> Triple("#A855F7", "J", 19f)
+                else -> Triple("#00E5FF", "J", 19f)
             }
             val color = Color.parseColor(hex)
             bubbleBg?.setStroke((3 * density).toInt(), color)
             bubbleView?.setTextColor(color)
+            bubbleView?.textSize = sizeSp
             bubbleView?.text = label
         }
     }
 
-    private fun scheduleWakeListening(delayMs: Long) {
-        if (isDestroyed || !isWakeMode || isTakingCommand) return
-        mainHandler.removeCallbacks(wakeWatchdog)
-        mainHandler.postDelayed({
-            if (!isDestroyed && isWakeMode && !isTakingCommand) {
-                startWakeListeningSession()
-            }
-        }, delayMs)
-    }
-
-    private fun stopRecognizer() {
-        mainHandler.post {
-            mainHandler.removeCallbacks(wakeWatchdog)
-            try {
-                speechRecognizer?.cancel()
-                speechRecognizer?.destroy()
-            } catch (_: Exception) {}
-            speechRecognizer = null
-        }
-    }
-
-    private fun startWakeListeningSession() {
-        mainHandler.post {
-            if (isDestroyed || !isWakeMode || isTakingCommand) return@post
-            try {
-                stopRecognizer()
-                if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-                    resetToStandby()
-                    return@post
-                }
-
-                updateBubbleVisual("WAKE")
-                mainHandler.postDelayed(wakeWatchdog, 8500L)
-
-                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-                    setRecognitionListener(object : RecognitionListener {
-                        override fun onReadyForSpeech(params: Bundle?) {
-                            updateBubbleVisual("WAKE")
-                        }
-                        override fun onBeginningOfSpeech() {}
-                        override fun onRmsChanged(rmsdB: Float) {}
-                        override fun onBufferReceived(buffer: ByteArray?) {}
-                        override fun onEndOfSpeech() {}
-                        override fun onError(error: Int) {
-                            mainHandler.removeCallbacks(wakeWatchdog)
-                            if (!shownBgErrorToast && error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                                shownBgErrorToast = true
-                                Toast.makeText(
-                                    applicationContext,
-                                    "Android BG Mic Error $error — 2x Volume Down use karo!",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                            if (isWakeMode && !isTakingCommand) {
-                                val delay = when (error) {
-                                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1500L
-                                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> 3000L
-                                    else -> 800L
-                                }
-                                scheduleWakeListening(delay)
-                            }
-                        }
-                        override fun onResults(results: Bundle?) {
-                            mainHandler.removeCallbacks(wakeWatchdog)
-                            val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                                ?.firstOrNull()?.trim() ?: ""
-
-                            val extractedCmd = extractCommandAfterWakeWord(spoken)
-                            if (extractedCmd != null) {
-                                if (extractedCmd.length >= 2) {
-                                    processBackgroundCommand(extractedCmd)
-                                } else {
-                                    speakBg("Haan Yogesh", "WAKE_ACK")
-                                }
-                            } else {
-                                if (isWakeMode && !isTakingCommand) scheduleWakeListening(500L)
-                            }
-                        }
-                        override fun onPartialResults(partialResults: Bundle?) {}
-                        override fun onEvent(eventType: Int, params: Bundle?) {}
-                    })
-                }
-
-                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-                    putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                }
-                speechRecognizer?.startListening(intent)
-            } catch (_: Exception) {
-                mainHandler.removeCallbacks(wakeWatchdog)
-                updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
-                if (isWakeMode && !isTakingCommand) scheduleWakeListening(1500L)
-            }
-        }
-    }
-
-    private fun extractCommandAfterWakeWord(rawText: String): String? {
-        val lower = rawText.lowercase().trim()
-        if (lower.isBlank()) return null
-
-        val wakeTriggers = listOf(
-            "hey jarvis", "ok jarvis", "hi jarvis", "jarvis", "jarvish",
-            "हे जार्विस", "ओके जार्विस", "हाय जार्विस", "जार्विस", "जारविश"
-        )
-        for (trigger in wakeTriggers) {
-            val idx = lower.indexOf(trigger)
-            if (idx != -1) {
-                return rawText.substring(idx + trigger.length).trim()
-            }
-        }
-        return null
-    }
-
     private fun processBackgroundCommand(spokenText: String) {
+        val fast = CommandRouter.tryFastPath(spokenText)
+        if (fast != null) {
+            executeBackgroundAction(fast)
+            return
+        }
+
         val prefs = getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE)
         val apiKey = prefs.getString("gemini_api_key", "") ?: ""
         val model = prefs.getString("gemini_model", "gemini-2.5-flash") ?: "gemini-2.5-flash"
 
         val q = spokenText.lowercase().trim()
-        when {
-            q.contains("auto scroll") || q.contains("ऑटो स्क्रॉल") -> {
-                if (q.contains("stop") || q.contains("band") || q.contains("बंद")) {
-                    executeBackgroundAction(BrainResponse("AUTO_SCROLL_STOP", reply = "Auto scroll band kar diya."))
-                    return
-                } else {
-                    val secs = Regex("\\d+").find(q)?.value ?: "12"
-                    executeBackgroundAction(BrainResponse("AUTO_SCROLL_START", target = secs, reply = "Auto scroll chalu kar diya."))
-                    return
-                }
-            }
-            q.contains("next reel") || q.contains("agla reel") || q.contains("अगला रील") || q.contains("अगला वीडियो") || q.contains("next video") || q.contains("scroll") || q.contains("स्क्रॉल") -> {
-                executeBackgroundAction(BrainResponse("SCROLL_NEXT"))
-                return
-            }
-            q.contains("previous reel") || q.contains("pichhla reel") || q.contains("पिछला रील") || q.contains("पिछला वीडियो") -> {
-                executeBackgroundAction(BrainResponse("SCROLL_PREV"))
-                return
-            }
-            q.contains("back") || q.contains("बैक") || q.contains("वापस") -> {
-                executeBackgroundAction(BrainResponse("NAV_BACK"))
-                return
-            }
-            q.contains("home") || q.contains("होम") -> {
-                executeBackgroundAction(BrainResponse("NAV_HOME"))
-                return
-            }
-        }
-
         if (apiKey.isBlank()) {
             when {
-                q.contains("flashlight") || q.contains("torch") || q.contains("टॉर्च") || q.contains("फ्लैशलाइट") -> {
-                    val off = q.contains("off") || q.contains("band") || q.contains("ऑफ") || q.contains("बंद")
-                    executeBackgroundAction(BrainResponse(if (off) "FLASHLIGHT_OFF" else "FLASHLIGHT_ON"))
-                }
-                q.contains("battery") || q.contains("बैटरी") -> executeBackgroundAction(BrainResponse("BATTERY"))
                 q.contains("open ") || q.contains("ओपन") || q.contains("kholo") || q.contains("खोलो") -> {
                     val app = q.replace("open", "").replace("ओपन", "").replace("kholo", "").replace("खोलो", "").trim()
                     executeBackgroundAction(BrainResponse("OPEN_APP", target = app))
@@ -574,7 +499,7 @@ class JarvisOverlayService : Service() {
                     }
                     executeBackgroundAction(BrainResponse("WHATSAPP_TEXT", target = contact, message = msg))
                 }
-                else -> speakBg("Full smart control ke liye app mein API key daal do.")
+                else -> speakBg("Smart AI ke liye app mein API key daal do.")
             }
             return
         }
@@ -594,48 +519,41 @@ class JarvisOverlayService : Service() {
     private fun executeBackgroundAction(res: BrainResponse) {
         val hands = JarvisHandsService.instance
         when (res.action) {
+            "SEARCH_CHROME" -> speakBg(phoneController.searchInChrome(res.target))
             "SCROLL_NEXT" -> {
-                if (hands == null) { speakBg("Pehle Hands permission on karo."); return }
+                if (hands == null) { speakBg("Pehle app mein Hands permission on karo."); return }
                 hands.scrollNextReel()
                 resetToStandby()
             }
             "SCROLL_PREV" -> {
-                if (hands == null) { speakBg("Pehle Hands permission on karo."); return }
+                if (hands == null) { speakBg("Pehle app mein Hands permission on karo."); return }
                 hands.scrollPrevReel()
                 resetToStandby()
             }
             "AUTO_SCROLL_START" -> {
-                if (hands == null) { speakBg("Pehle Hands permission on karo."); return }
-                val secs = res.target.toIntOrNull() ?: 12
-                hands.startAutoScroll(secs)
-                speakBg(res.reply.ifBlank { "Auto scroll chalu ho gaya." })
+                if (hands == null) { speakBg("Pehle app mein Hands permission on karo."); return }
+                val secs = res.target.toIntOrNull() ?: 10
+                val delay = if (res.message.isNotBlank()) {
+                    phoneController.openAppByName(res.message)
+                    3500L
+                } else 1800L
+                hands.startAutoScroll(secs, delay)
+                speakBg(res.reply.ifBlank { "Auto reel chalu ho gaya." })
             }
             "AUTO_SCROLL_STOP" -> {
                 hands?.stopAutoScroll()
-                speakBg(res.reply.ifBlank { "Auto scroll band kar diya." })
+                speakBg(res.reply.ifBlank { "Auto reel band kar diya." })
             }
             "TAP_TEXT" -> {
-                if (hands == null) { speakBg("Pehle Hands permission on karo."); return }
+                if (hands == null) { speakBg("Pehle app mein Hands permission on karo."); return }
                 val ok = hands.tapByText(res.target.trim())
                 if (!ok) speakBg("${res.target} button nahi mila.")
                 else resetToStandby()
             }
-            "NAV_BACK" -> {
-                hands?.pressBack()
-                resetToStandby()
-            }
-            "NAV_HOME" -> {
-                hands?.pressHome()
-                resetToStandby()
-            }
-            "NAV_NOTIFICATIONS" -> {
-                hands?.openNotifications()
-                resetToStandby()
-            }
-            "LOCK_SCREEN" -> {
-                hands?.lockScreen()
-                resetToStandby()
-            }
+            "NAV_BACK" -> { hands?.pressBack(); resetToStandby() }
+            "NAV_HOME" -> { hands?.pressHome(); resetToStandby() }
+            "NAV_NOTIFICATIONS" -> { hands?.openNotifications(); resetToStandby() }
+            "LOCK_SCREEN" -> { hands?.lockScreen(); resetToStandby() }
             "FLASHLIGHT_ON" -> speakBg(phoneController.setFlashlight(true))
             "FLASHLIGHT_OFF" -> speakBg(phoneController.setFlashlight(false))
             "BATTERY" -> speakBg(phoneController.getBatteryInfo())
@@ -652,17 +570,11 @@ class JarvisOverlayService : Service() {
             "WHATSAPP_TEXT" -> {
                 val targetName = res.target.trim()
                 val msgText = res.message.ifBlank { "Hello" }
-
-                // Step 1: First try DIRECTLY on the currently open WhatsApp screen (works for Hidden/Locked chats!)
                 if (hands != null && targetName.isNotBlank()) {
                     mainHandler.postDelayed({
                         hands.openChatAndTypeOnScreen(targetName, msgText) { handledOnScreen, statusMsg ->
-                            if (handledOnScreen) {
-                                speakBg(statusMsg)
-                            } else {
-                                // Step 2: Not visible on screen -> fallback to Phone Contacts confirmation
-                                fallbackToContactsWhatsApp(targetName, msgText)
-                            }
+                            if (handledOnScreen) speakBg(statusMsg)
+                            else fallbackToContactsWhatsApp(targetName, msgText)
                         }
                     }, 350L)
                 } else {
@@ -692,8 +604,10 @@ class JarvisOverlayService : Service() {
         isDestroyed = true
         isRunning = false
         isWakeMode = false
+        wakeStatus = ""
+        JarvisHandsService.onAutoScrollChanged = null
         mainHandler.removeCallbacksAndMessages(null)
-        stopRecognizer()
+        voskWakeEngine.destroy()
         abandonMediaDuck()
         try {
             tts?.stop()

@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -49,6 +50,7 @@ import com.yogesh.jarvis.actions.PendingWhatsAppAction
 import com.yogesh.jarvis.actions.PhoneController
 import com.yogesh.jarvis.actions.WhatsAppController
 import com.yogesh.jarvis.ai.BrainResponse
+import com.yogesh.jarvis.ai.CommandRouter
 import com.yogesh.jarvis.ai.GeminiBrain
 import com.yogesh.jarvis.service.JarvisHandsService
 import com.yogesh.jarvis.service.JarvisOverlayService
@@ -108,12 +110,14 @@ fun JarvisMainScreen(
     var jarvisState by remember { mutableStateOf("IDLE") }
     var rmsLevel by remember { mutableFloatStateOf(0f) }
     var liveTranscript by remember { mutableStateOf("") }
+    var typedInput by remember { mutableStateOf("") }
     var pendingWhatsApp by remember { mutableStateOf<PendingWhatsAppAction?>(null) }
 
     val handsReady = JarvisHandsService.isConnected
     val autoScrolling = JarvisHandsService.isAutoScrolling
     val bgBubbleOn = JarvisOverlayService.isRunning
     val wakeModeOn = JarvisOverlayService.isWakeMode
+    val wakeStatus = JarvisOverlayService.wakeStatus
     val batteryPct = remember { phoneController.getBatteryLevel() }
     val timeNow = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date()) }
 
@@ -122,7 +126,7 @@ fun JarvisMainScreen(
             listOf(
                 ChatMessage(
                     "JARVIS",
-                    "Namaste Yogesh! True Background Mode ready hai. 'HEY JARVIS' ON karo — ab app band hone par bhi bina tap kiye 'Hey Jarvis next reel' bolkar control karo (Reels ki aawaz ignore hogi!)."
+                    "Namaste Yogesh! Mark V Offline Wake AI ready hai. 'HEY JARVIS' dabao (1 baar 36MB offline engine download hoga), phir bina tap kiye 'Hey Jarvis' aur 'Auto reel chalu karo' sab turant chalega!"
                 )
             )
         )
@@ -159,7 +163,7 @@ fun JarvisMainScreen(
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) reply("Mic permission mil gayi! Ab dubara tap karo.")
+        if (granted) reply("Mic permission mil gayi! Ab dobara tap karo.")
         else liveTranscript = "Microphone permission zaroori hai."
     }
 
@@ -190,7 +194,7 @@ fun JarvisMainScreen(
             val svc = Intent(context, JarvisOverlayService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(svc)
             else context.startService(svc)
-            reply("Background Bubble ON! Ab bubble par 1 tap se bina UI khole command do, aur Long Press se app kholo.")
+            reply("Background Bubble ON! Ab 1-tap ya 2x Volume Down se command do.")
         }
     }
 
@@ -204,9 +208,12 @@ fun JarvisMainScreen(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(svc)
         else context.startService(svc)
         if (nextEnable) {
-            messages = messages + ChatMessage("JARVIS", "Hands-Free 'Hey Jarvis' Mode ON! Ab app minimize karo aur bina tap kiye 'Hey Jarvis next reel' bolo.")
+            messages = messages + ChatMessage(
+                "JARVIS",
+                "Offline 'Hey Jarvis' AI start ho raha hai! Upar status mein ACTIVE likha aate hi app minimize karke 'Hey Jarvis' bolo."
+            )
         } else {
-            reply("Hands-Free 'Hey Jarvis' Mode band kar diya.")
+            reply("Offline 'Hey Jarvis' Mode band kar diya.")
         }
     }
 
@@ -254,6 +261,7 @@ fun JarvisMainScreen(
     fun executeBrainAction(res: BrainResponse) {
         val hands = JarvisHandsService.instance
         when (res.action) {
+            "SEARCH_CHROME" -> reply(phoneController.searchInChrome(res.target))
             "FLASHLIGHT_ON" -> reply(phoneController.setFlashlight(true))
             "FLASHLIGHT_OFF" -> reply(phoneController.setFlashlight(false))
             "BATTERY" -> reply(phoneController.getBatteryInfo())
@@ -288,14 +296,20 @@ fun JarvisMainScreen(
             }
             "AUTO_SCROLL_START" -> {
                 if (hands == null) { openAccessibilitySettings(); return }
-                val secs = res.target.toIntOrNull() ?: 12
-                hands.startAutoScroll(secs)
-                reply(res.reply.ifBlank { "Auto-scroll chalu! Har $secs second mein agla reel chalega." })
-                activity?.moveTaskToBack(true)
+                val secs = res.target.toIntOrNull() ?: 10
+                if (res.message.isNotBlank()) {
+                    reply(res.reply.ifBlank { "${res.message} kholkar har $secs second mein auto-reel chala raha hoon." })
+                    phoneController.openAppByName(res.message)
+                    hands.startAutoScroll(secs, 3500L)
+                } else {
+                    reply(res.reply.ifBlank { "Auto-reel chalu! Har $secs second mein swipe hoga." })
+                    hands.startAutoScroll(secs, 2200L)
+                    activity?.moveTaskToBack(true)
+                }
             }
             "AUTO_SCROLL_STOP" -> {
                 hands?.stopAutoScroll()
-                reply(res.reply.ifBlank { "Auto-scroll band kar diya hai." })
+                reply(res.reply.ifBlank { "Auto-reel scroll band kar diya hai." })
             }
             "TAP_TEXT" -> {
                 if (hands == null) { openAccessibilitySettings(); return }
@@ -327,44 +341,33 @@ fun JarvisMainScreen(
         }
     }
 
-    fun handleLocalFallback(spokenText: String) {
-        val q = spokenText.lowercase().trim()
-        when {
-            q.contains("auto scroll") || q.contains("ऑटो स्क्रॉल") -> {
-                if (q.contains("stop") || q.contains("band") || q.contains("बंद")) {
-                    executeBrainAction(BrainResponse("AUTO_SCROLL_STOP"))
-                } else {
-                    val secs = Regex("\\d+").find(q)?.value ?: "12"
-                    executeBrainAction(BrainResponse("AUTO_SCROLL_START", target = secs))
-                }
-            }
-            q.contains("next reel") || q.contains("agla reel") || q.contains("अगला रील") || q.contains("अगला वीडियो") ->
-                executeBrainAction(BrainResponse("SCROLL_NEXT"))
-            q.contains("previous reel") || q.contains("pichhla reel") || q.contains("पिछला रील") ->
-                executeBrainAction(BrainResponse("SCROLL_PREV"))
-            q.contains("flashlight") || q.contains("torch") || q.contains("टॉर्च") || q.contains("फ्लैशलाइट") -> {
-                val off = q.contains("off") || q.contains("band") || q.contains("ऑफ") || q.contains("बंद")
-                executeBrainAction(BrainResponse(if (off) "FLASHLIGHT_OFF" else "FLASHLIGHT_ON"))
-            }
-            q.contains("battery") || q.contains("बैटरी") -> executeBrainAction(BrainResponse("BATTERY"))
-            q.contains("open ") || q.contains("ओपन") || q.contains("kholo") || q.contains("खोलो") -> {
+    fun processCommand(spokenText: String) {
+        val clean = spokenText.trim()
+        if (clean.isBlank()) return
+
+        // Fast-path runs FIRST before GeminiBrain so auto-reel/scroll/chrome work 100% instantly!
+        val fast = CommandRouter.tryFastPath(clean)
+        if (fast != null) {
+            executeBrainAction(fast)
+            return
+        }
+
+        if (apiKey.isBlank()) {
+            val q = clean.lowercase()
+            if (q.contains("open ") || q.contains("ओपन") || q.contains("kholo") || q.contains("खोलो")) {
                 val app = q.replace("jarvis", "").replace("जार्विस", "")
                     .replace("open", "").replace("ओपन", "")
                     .replace("kholo", "").replace("खोलो", "").replace("app", "").trim()
                 executeBrainAction(BrainResponse("OPEN_APP", target = app))
+            } else {
+                reply("Full AI Brain ke liye upar 'API KEY' par tap karke apni key paste karo!")
             }
-            else -> reply("Full AI Brain on karne ke liye upar 'API KEY' button dabao aur apni Gemini key paste karo!")
-        }
-    }
-
-    fun processCommand(spokenText: String) {
-        if (apiKey.isBlank()) {
-            handleLocalFallback(spokenText)
             return
         }
+
         jarvisState = "THINKING"
         val historyPairs = messages.map { it.sender to it.text }
-        geminiBrain.think(apiKey, preferredModel, spokenText, historyPairs) { response ->
+        geminiBrain.think(apiKey, preferredModel, clean, historyPairs) { response ->
             jarvisState = "IDLE"
             executeBrainAction(response)
         }
@@ -513,6 +516,7 @@ fun JarvisMainScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -527,27 +531,30 @@ fun JarvisMainScreen(
             }
 
             Text(
-                text = when (jarvisState) {
-                    "LISTENING" -> "● LISTENING (MIC ACTIVE)"
-                    "THINKING" -> "● GEMINI BRAIN THINKING..."
-                    "SPEAKING" -> "● SPEAKING..."
-                    else -> if (wakeModeOn) "● HANDS-FREE 'HEY JARVIS' ACTIVE" else if (apiKey.isNotBlank()) "● ULTRA MARK IV • AI ONLINE" else "● MARK IV • ADD API KEY"
+                text = when {
+                    jarvisState == "LISTENING" -> "● LISTENING (MIC ACTIVE)"
+                    jarvisState == "THINKING" -> "● GEMINI BRAIN THINKING..."
+                    jarvisState == "SPEAKING" -> "● SPEAKING..."
+                    wakeStatus.isNotBlank() -> "● $wakeStatus"
+                    wakeModeOn -> "● OFFLINE 'HEY JARVIS' ACTIVE"
+                    apiKey.isNotBlank() -> "● ULTRA MARK V • AI ONLINE"
+                    else -> "● MARK V • ADD API KEY"
                 },
                 color = when {
                     jarvisState == "LISTENING" -> Color(0xFF00FFB2)
-                    jarvisState == "THINKING" -> Color(0xFFFFB703)
+                    jarvisState == "THINKING" || wakeStatus.contains("%") -> Color(0xFFFFB703)
                     wakeModeOn -> Color(0xFFA855F7)
                     else -> Color(0xFF7AD7F0)
                 },
                 fontSize = 10.sp,
-                letterSpacing = 2.sp
+                letterSpacing = 1.5.sp
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             ArcReactorVisualizer(state = jarvisState, rmsLevel = rmsLevel)
 
             Row(
-                modifier = Modifier.height(22.dp),
+                modifier = Modifier.height(18.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -555,7 +562,7 @@ fun JarvisMainScreen(
                     Box(
                         modifier = Modifier
                             .width(4.dp)
-                            .height((5f + (rmsLevel * 18f * w)).dp)
+                            .height((4f + (rmsLevel * 15f * w)).dp)
                             .clip(RoundedCornerShape(4.dp))
                             .background(if (jarvisState == "LISTENING") Color(0xFF00FFB2) else Color(0xFF00E5FF).copy(alpha = 0.45f))
                     )
@@ -606,7 +613,7 @@ fun JarvisMainScreen(
                         active = autoScrolling,
                         onClick = {
                             if (autoScrolling) executeBrainAction(BrainResponse("AUTO_SCROLL_STOP"))
-                            else executeBrainAction(BrainResponse("AUTO_SCROLL_START", target = "12"))
+                            else executeBrainAction(BrainResponse("AUTO_SCROLL_START", target = "10"))
                         }
                     )
                 }
@@ -651,28 +658,73 @@ fun JarvisMainScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            FloatingActionButton(
-                onClick = {
-                    if (jarvisState == "LISTENING") {
-                        voiceManager?.stopListening()
-                    } else {
-                        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                        if (granted) voiceManager?.startListening()
-                        else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    }
-                },
-                shape = CircleShape,
-                containerColor = if (jarvisState == "LISTENING") Color(0xFF00FFB2) else Color(0xFF00E5FF),
-                contentColor = Color(0xFF030712),
-                modifier = Modifier.size(62.dp)
+            // Type-to-JARVIS Input + Mic Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = if (jarvisState == "LISTENING") Icons.Rounded.Stop else Icons.Rounded.Mic,
-                    contentDescription = "Mic",
-                    modifier = Modifier.size(28.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color(0xFF08172B))
+                        .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.45f), RoundedCornerShape(24.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    if (typedInput.isEmpty()) {
+                        Text("Command ya sawal likho...", color = Color(0xFF7AD7F0).copy(alpha = 0.5f), fontSize = 13.sp)
+                    }
+                    BasicTextField(
+                        value = typedInput,
+                        onValueChange = { typedInput = it },
+                        textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                        cursorBrush = SolidColor(Color(0xFF00E5FF)),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (typedInput.isNotBlank()) {
+                    FloatingActionButton(
+                        onClick = {
+                            val cmd = typedInput.trim()
+                            typedInput = ""
+                            messages = messages + ChatMessage("YOGESH", cmd)
+                            processCommand(cmd)
+                        },
+                        shape = CircleShape,
+                        containerColor = Color(0xFF00FFB2),
+                        contentColor = Color(0xFF030712),
+                        modifier = Modifier.size(52.dp)
+                    ) {
+                        Icon(Icons.Rounded.Send, contentDescription = "Send", modifier = Modifier.size(22.dp))
+                    }
+                } else {
+                    FloatingActionButton(
+                        onClick = {
+                            if (jarvisState == "LISTENING") {
+                                voiceManager?.stopListening()
+                            } else {
+                                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                if (granted) voiceManager?.startListening()
+                                else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        shape = CircleShape,
+                        containerColor = if (jarvisState == "LISTENING") Color(0xFF00FFB2) else Color(0xFF00E5FF),
+                        contentColor = Color(0xFF030712),
+                        modifier = Modifier.size(54.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (jarvisState == "LISTENING") Icons.Rounded.Stop else Icons.Rounded.Mic,
+                            contentDescription = "Mic",
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(4.dp))
