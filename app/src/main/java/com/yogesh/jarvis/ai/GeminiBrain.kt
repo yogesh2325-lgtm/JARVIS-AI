@@ -72,7 +72,7 @@ class GeminiBrain {
                 preferredModel.trim(),
                 "gemini-2.5-flash",
                 "gemini-3.5-flash-lite",
-                "gemini-2.0-flash"
+                "gemini-3.8-flash"
             ).filter { it.isNotBlank() }.distinct()
 
             var lastError = "API connect nahi ho paya."
@@ -111,7 +111,7 @@ class GeminiBrain {
                 mainHandler.post { onResult("Screen par ye dikha: ${screenText.take(220)}") }
                 return@Thread
             }
-            val models = listOf(preferredModel.trim(), "gemini-2.5-flash", "gemini-2.0-flash").filter { it.isNotBlank() }.distinct()
+            val models = listOf(preferredModel.trim(), "gemini-2.5-flash", "gemini-3.8-flash").filter { it.isNotBlank() }.distinct()
             val prompt = """
                 User ke phone ki screen par abhi ye text dikh raha hai:
                 ---
@@ -169,7 +169,7 @@ class GeminiBrain {
                 mainHandler.post { onResult("Vision mode ke liye upar API KEY button mein apni Gemini key save karo.") }
                 return@Thread
             }
-            val models = listOf(preferredModel.trim(), "gemini-2.5-flash", "gemini-2.0-flash").filter { it.isNotBlank() }.distinct()
+            val models = listOf(preferredModel.trim(), "gemini-2.5-flash", "gemini-3.8-flash").filter { it.isNotBlank() }.distinct()
             val base64Img = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
             val userPrompt = prompt.trim().ifBlank {
                 "Is image ko dhyaan se dekho. Agar ye padhai ka sawal, math problem, ya diagram hai toh step-by-step simple Hinglish mein solve aur explain karo; warna short mein batao ismein kya dikh raha hai."

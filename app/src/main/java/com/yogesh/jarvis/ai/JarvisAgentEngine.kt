@@ -94,7 +94,7 @@ class JarvisAgentEngine {
             val models = listOf(
                 preferredModel.trim(),
                 "gemini-2.5-flash",
-                "gemini-2.0-flash"
+                "gemini-3.8-flash"
             ).filter { it.isNotBlank() }.distinct()
 
             val base64Shot = screenshotJpeg?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
