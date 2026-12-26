@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Path
+import android.graphics.Rect
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -15,6 +16,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.yogesh.jarvis.actions.WhatsAppController
 
 class JarvisHandsService : AccessibilityService() {
 
@@ -25,6 +27,9 @@ class JarvisHandsService : AccessibilityService() {
     private var volKeyDown = false
     private var singleVolRunnable: Runnable? = null
     private var holdVolRunnable: Runnable? = null
+
+    @Volatile
+    private var lastExternalAppPackage: String = ""
 
     companion object {
         var instance: JarvisHandsService? = null
@@ -39,8 +44,42 @@ class JarvisHandsService : AccessibilityService() {
         isConnected = true
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    private fun isIgnorableOverlayPkg(pkg: String): Boolean {
+        val p = pkg.lowercase()
+        return p.isBlank() ||
+            p == packageName.lowercase() ||
+            p.contains("systemui") ||
+            p.contains("inputmethod") ||
+            p.contains("keyboard") ||
+            p.contains("gboard")
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = event.packageName?.toString() ?: ""
+            if (!isIgnorableOverlayPkg(pkg)) {
+                lastExternalAppPackage = pkg
+            }
+        }
+    }
+
     override fun onInterrupt() {}
+
+    /**
+     * Remembers the real app open underneath (YouTube, WhatsApp, Instagram, etc.)
+     * even right after JarvisMiniListenActivity translucent mic closes.
+     */
+    fun getCurrentAppPackage(): String {
+        val currentRootPkg = rootInActiveWindow?.packageName?.toString() ?: ""
+        if (!isIgnorableOverlayPkg(currentRootPkg)) {
+            lastExternalAppPackage = currentRootPkg
+            return currentRootPkg
+        }
+        return lastExternalAppPackage
+    }
+
+    fun isWhatsAppOpen(): Boolean = getCurrentAppPackage().lowercase().contains("whatsapp")
+    fun isYouTubeOpen(): Boolean = getCurrentAppPackage().lowercase().contains("youtube")
 
     private fun lowerVolumeOneStep() {
         try {
@@ -179,6 +218,12 @@ class JarvisHandsService : AccessibilityService() {
         handler.post { stopAutoScrollInternal() }
     }
 
+    private fun getHintLower(node: AccessibilityNodeInfo): String {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            node.hintText?.toString()?.lowercase() ?: ""
+        } else ""
+    }
+
     private fun findNodeByTextRecursive(
         node: AccessibilityNodeInfo?,
         queryLower: String,
@@ -214,6 +259,134 @@ class JarvisHandsService : AccessibilityService() {
         return null
     }
 
+    private fun findWhatsAppMessageBox(root: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (root == null) return null
+        val screenH = resources.displayMetrics.heightPixels
+        var fallbackBottomEdit: AccessibilityNodeInfo? = null
+
+        fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (node == null) return null
+            val isEdit = node.isEditable || node.className?.toString()?.contains("EditText") == true
+            if (isEdit) {
+                val resId = node.viewIdResourceName?.lowercase() ?: ""
+                val hint = getHintLower(node)
+                val desc = node.contentDescription?.toString()?.lowercase() ?: ""
+                val isSearchBar = resId.contains("search") || hint.contains("search") ||
+                    hint.contains("meta ai") || desc.contains("search")
+
+                if (!isSearchBar) {
+                    if (resId.endsWith(":id/entry") || hint.contains("message") || hint.contains("मैसेज")) {
+                        return node
+                    }
+                    val rect = Rect()
+                    node.getBoundsInScreen(rect)
+                    if (rect.top > (screenH * 0.42f)) {
+                        fallbackBottomEdit = node
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                val found = walk(node.getChild(i))
+                if (found != null) return found
+            }
+            return null
+        }
+
+        return walk(root) ?: fallbackBottomEdit
+    }
+
+    private fun findWhatsAppSearchTrigger(root: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (root == null) return null
+        val screenH = resources.displayMetrics.heightPixels
+        fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (node == null) return null
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            if (rect.top < (screenH * 0.30f)) {
+                val resId = node.viewIdResourceName?.lowercase() ?: ""
+                val text = node.text?.toString()?.lowercase() ?: ""
+                val desc = node.contentDescription?.toString()?.lowercase() ?: ""
+                val hint = getHintLower(node)
+                if (resId.contains("search") || desc.contains("search") ||
+                    text.contains("ask meta ai") || hint.contains("ask meta ai") ||
+                    hint.contains("search")
+                ) {
+                    return node
+                }
+            }
+            for (i in 0 until node.childCount) {
+                val found = walk(node.getChild(i))
+                if (found != null) return found
+            }
+            return null
+        }
+        return walk(root)
+    }
+
+    private fun findWhatsAppSearchInput(root: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (root == null) return null
+        val screenH = resources.displayMetrics.heightPixels
+        fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (node == null) return null
+            val isEdit = node.isEditable || node.className?.toString()?.contains("EditText") == true
+            if (isEdit) {
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                if (rect.top < (screenH * 0.35f)) return node
+            }
+            for (i in 0 until node.childCount) {
+                val found = walk(node.getChild(i))
+                if (found != null) return found
+            }
+            return null
+        }
+        return walk(root)
+    }
+
+    private fun findFuzzyChatNode(
+        root: AccessibilityNodeInfo?,
+        variants: List<String>,
+        minTopPx: Int,
+        maxTopPx: Int
+    ): AccessibilityNodeInfo? {
+        if (root == null || variants.isEmpty()) return null
+        var bestNode: AccessibilityNodeInfo? = null
+        var bestScore = 0
+
+        fun walk(node: AccessibilityNodeInfo?) {
+            if (node == null) return
+            val isEdit = node.isEditable || node.className?.toString()?.contains("EditText") == true
+            if (!isEdit) {
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                if (rect.top in minTopPx..maxTopPx && rect.height() > 0) {
+                    val rawText = node.text?.toString()?.trim() ?: ""
+                    if (rawText.isNotBlank() && rawText.length <= 45) {
+                        val norm = WhatsAppController.normalizeText(rawText)
+                        val compact = norm.replace(" ", "")
+                        val tokens = norm.split(" ").filter { it.isNotBlank() }
+                        val score = when {
+                            variants.any { it == norm || it == compact } -> 100
+                            variants.any { v -> tokens.any { it == v } } -> 85
+                            variants.any { v -> v.length >= 3 && (norm.contains(v) || compact.contains(v)) } -> 65
+                            else -> 0
+                        }
+                        if (score > bestScore) {
+                            bestScore = score
+                            bestNode = node
+                        }
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                walk(node.getChild(i))
+            }
+        }
+
+        walk(root)
+        return bestNode
+    }
+
     private fun clickNodeOrParent(node: AccessibilityNodeInfo?): Boolean {
         var cur = node
         while (cur != null) {
@@ -223,6 +396,15 @@ class JarvisHandsService : AccessibilityService() {
             cur = cur.parent
         }
         return false
+    }
+
+    private fun typeTextInBox(box: AccessibilityNodeInfo, text: String): Boolean {
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        box.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        box.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        return box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
     fun tapByText(targetText: String): Boolean {
@@ -241,19 +423,13 @@ class JarvisHandsService : AccessibilityService() {
                 return@post
             }
 
-            // If comment EditText is already open, type immediately
             val openEdit = findEditableNode(root)
             if (openEdit != null) {
-                val args = Bundle().apply {
-                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, commentText)
-                }
-                openEdit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                openEdit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                typeTextInBox(openEdit, commentText)
                 onDone(true, "Comment type kar diya hai, Send dabao.")
                 return@post
             }
 
-            // Otherwise tap Comments / Add a comment
             val commentNode = findNodeByTextRecursive(root, "add a comment")
                 ?: findNodeByTextRecursive(root, "comments")
                 ?: findNodeByTextRecursive(root, "comment")
@@ -263,11 +439,7 @@ class JarvisHandsService : AccessibilityService() {
                     val r2 = rootInActiveWindow
                     val edit2 = findEditableNode(r2)
                     if (edit2 != null) {
-                        val args = Bundle().apply {
-                            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, commentText)
-                        }
-                        edit2.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                        edit2.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                        typeTextInBox(edit2, commentText)
                         onDone(true, "YouTube comment type kar diya hai, Send dabao.")
                     } else {
                         val addBox = findNodeByTextRecursive(r2, "add a comment")
@@ -275,11 +447,7 @@ class JarvisHandsService : AccessibilityService() {
                             handler.postDelayed({
                                 val edit3 = findEditableNode(rootInActiveWindow)
                                 if (edit3 != null) {
-                                    val args = Bundle().apply {
-                                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, commentText)
-                                    }
-                                    edit3.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                                    edit3.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                                    typeTextInBox(edit3, commentText)
                                     onDone(true, "YouTube comment type kar diya hai, Send dabao.")
                                 } else {
                                     onDone(false, "Comment box open nahi ho paya.")
@@ -303,45 +471,73 @@ class JarvisHandsService : AccessibilityService() {
     ) {
         handler.post {
             val root = rootInActiveWindow
-            val queryLower = targetName.lowercase().trim()
-            if (root == null || queryLower.isBlank()) {
+            val variants = WhatsAppController.buildSearchVariants(targetName)
+            if (root == null || variants.isEmpty()) {
                 onDone(false, "")
                 return@post
             }
 
-            val existingEdit = findEditableNode(root)
-            val nameNode = findNodeByTextRecursive(root, queryLower, skipEditText = true)
+            val screenH = resources.displayMetrics.heightPixels
 
-            if (existingEdit != null && nameNode != null) {
-                val args = Bundle().apply {
-                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, message)
-                }
-                existingEdit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                val ok = existingEdit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                if (ok) {
+            val msgBox = findWhatsAppMessageBox(root)
+            val headerMatch = findFuzzyChatNode(root, variants, 0, (screenH * 0.22f).toInt())
+            if (msgBox != null && headerMatch != null) {
+                if (typeTextInBox(msgBox, message)) {
                     onDone(true, "$targetName ki chat mein message type kar diya hai, Send dabao.")
                     return@post
                 }
             }
 
-            if (nameNode != null && clickNodeOrParent(nameNode)) {
+            val chatRowNode = findFuzzyChatNode(root, variants, (screenH * 0.14f).toInt(), (screenH * 0.92f).toInt())
+            if (chatRowNode != null && clickNodeOrParent(chatRowNode)) {
                 handler.postDelayed({
-                    val newRoot = rootInActiveWindow
-                    val editBox = findEditableNode(newRoot)
-                    if (editBox != null) {
-                        val args = Bundle().apply {
-                            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, message)
-                        }
-                        editBox.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                        editBox.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                    val newMsgBox = findWhatsAppMessageBox(rootInActiveWindow)
+                    if (newMsgBox != null && typeTextInBox(newMsgBox, message)) {
                         onDone(true, "$targetName ki chat kholkar message type kar diya hai, Send dabao.")
                     } else {
                         onDone(true, "$targetName ki chat khol di hai.")
                     }
-                }, 850L)
-            } else {
-                onDone(false, "")
+                }, 900L)
+                return@post
             }
+
+            if (isWhatsAppOpen()) {
+                val searchTrigger = findWhatsAppSearchTrigger(root)
+                if (searchTrigger != null && clickNodeOrParent(searchTrigger)) {
+                    val shortSearchTerm = variants.firstOrNull { !it.contains(" ") } ?: variants.first()
+                    handler.postDelayed({
+                        val searchInput = findWhatsAppSearchInput(rootInActiveWindow)
+                        if (searchInput != null && typeTextInBox(searchInput, shortSearchTerm)) {
+                            handler.postDelayed({
+                                val searchRoot = rootInActiveWindow
+                                val resultNode = findFuzzyChatNode(
+                                    searchRoot,
+                                    variants,
+                                    (screenH * 0.20f).toInt(),
+                                    (screenH * 0.88f).toInt()
+                                )
+                                if (resultNode != null && clickNodeOrParent(resultNode)) {
+                                    handler.postDelayed({
+                                        val finalMsgBox = findWhatsAppMessageBox(rootInActiveWindow)
+                                        if (finalMsgBox != null && typeTextInBox(finalMsgBox, message)) {
+                                            onDone(true, "$targetName ki chat kholkar message type kar diya hai, Send dabao.")
+                                        } else {
+                                            onDone(true, "$targetName ki chat khol di hai.")
+                                        }
+                                    }, 900L)
+                                } else {
+                                    onDone(false, "")
+                                }
+                            }, 950L)
+                        } else {
+                            onDone(false, "")
+                        }
+                    }, 550L)
+                    return@post
+                }
+            }
+
+            onDone(false, "")
         }
     }
 

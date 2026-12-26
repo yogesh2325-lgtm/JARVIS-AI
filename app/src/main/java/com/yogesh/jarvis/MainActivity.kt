@@ -122,6 +122,7 @@ fun JarvisMainScreen(
     var preferredModel by remember { mutableStateOf(prefs.getString("gemini_model", "gemini-2.5-flash") ?: "gemini-2.5-flash") }
     var activeTheme by remember { mutableStateOf(JarvisThemeManager.getSelectedTheme(context)) }
     var customAvatar by remember { mutableStateOf(JarvisThemeManager.loadCustomAvatar(context)) }
+    var contactsGranted by remember { mutableStateOf(whatsAppController.hasContactsPermission()) }
 
     var showApiDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
@@ -133,6 +134,7 @@ fun JarvisMainScreen(
     var liveTranscript by remember { mutableStateOf("") }
     var typedInput by remember { mutableStateOf("") }
     var pendingWhatsApp by remember { mutableStateOf<PendingWhatsAppAction?>(null) }
+    var pendingAfterContactsPerm by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val handsReady = JarvisHandsService.isConnected
     val autoScrolling = JarvisHandsService.isAutoScrolling
@@ -147,7 +149,7 @@ fun JarvisMainScreen(
             listOf(
                 ChatMessage(
                     "JARVIS",
-                    "Namaste Yogesh! Mark VI online hai — Direct YouTube Search/Comments, Vision Eye (Camera/Photo Solver), aur Anime Character Theme Switcher ready hai!"
+                    "Namaste Yogesh! Mark 6.2 All-in-One ready hai — YouTube mein open hone par direct YouTube search aur Smart WhatsApp Contacts/Hidden Chat sab fix ho gaya hai. Bas 'CONTACTS' aur 'HANDS' ON kar lo!"
                 )
             )
         )
@@ -240,18 +242,76 @@ fun JarvisMainScreen(
         else reply("Koi file select nahi ki gayi.")
     }
 
-    val contactsPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) reply("Contacts permission mil gayi! Ab dobara WhatsApp command bolo.")
-        else reply("Contacts permission ke bina main contact nahi dhundh sakta.")
-    }
-
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) reply("Mic permission mil gayi! Ab dobara tap karo.")
         else liveTranscript = "Microphone permission zaroori hai."
+    }
+
+    fun prepareWhatsAppMessageAfterPerm(contactName: String, msgText: String) {
+        if (contactName.isBlank()) {
+            reply("Kisko WhatsApp bhejna hai? Naam aur message bolo.")
+            return
+        }
+        val matches = whatsAppController.findContacts(contactName)
+        val finalMsg = msgText.ifBlank { "Hello" }
+        when {
+            matches.isEmpty() -> {
+                val hands = JarvisHandsService.instance
+                if (hands != null) {
+                    reply("Phone Contacts mein '$contactName' nahi mila, main WhatsApp kholkar directly search kar raha hoon.")
+                    phoneController.openAppByName("whatsapp")
+                    uiHandler.postDelayed({
+                        hands.openChatAndTypeOnScreen(contactName, finalMsg) { ok, status ->
+                            if (ok) voiceManager?.speak(status)
+                            else voiceManager?.speak("WhatsApp par bhi $contactName nahi mila.")
+                        }
+                    }, 1500L)
+                } else {
+                    reply("Contacts mein '$contactName' naam ka number nahi mila. Sahi saved naam bolo ya HANDS permission ON karo.")
+                }
+            }
+            matches.size == 1 -> {
+                val m = matches.first()
+                pendingWhatsApp = PendingWhatsAppAction(m.name, m.phone, finalMsg)
+                reply("Kya main ${m.name} ko ye WhatsApp bheju: '$finalMsg'? Confirm dabao.")
+            }
+            else -> {
+                val m = matches.first()
+                pendingWhatsApp = PendingWhatsAppAction(m.name, m.phone, finalMsg)
+                val others = matches.drop(1).take(2).joinToString(", ") { it.name }
+                reply("Best match ${m.name} mila (aur $others bhi hain). Kya ${m.name} ko '$finalMsg' bheju? Confirm dabao.")
+            }
+        }
+    }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        contactsGranted = granted
+        if (granted) {
+            val pending = pendingAfterContactsPerm
+            pendingAfterContactsPerm = null
+            if (pending != null) {
+                prepareWhatsAppMessageAfterPerm(pending.first, pending.second)
+            } else {
+                reply("Contacts permission ON ho gayi! Ab WhatsApp commands makkhan chalenge.")
+            }
+        } else {
+            pendingAfterContactsPerm = null
+            reply("Contacts permission allow kiye bina main saved numbers nahi dhundh sakta.")
+        }
+    }
+
+    fun prepareWhatsAppMessage(contactName: String, msgText: String) {
+        if (!whatsAppController.hasContactsPermission()) {
+            pendingAfterContactsPerm = contactName to msgText
+            reply("Pehle Contacts permission Allow dabao, phir main turant $contactName ko message bhej dunga.")
+            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+            return
+        }
+        prepareWhatsAppMessageAfterPerm(contactName, msgText)
     }
 
     fun ensureOverlayAndMic(): Boolean {
@@ -307,32 +367,6 @@ fun JarvisMainScreen(
         }
         context.startActivity(intent)
         reply("Accessibility settings mein 'JARVIS Autonomous Hands' ko ON kar do.")
-    }
-
-    fun prepareWhatsAppMessage(contactName: String, msgText: String) {
-        val hasContacts = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
-        if (!hasContacts) {
-            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-            return
-        }
-        if (contactName.isBlank()) {
-            reply("Kisko WhatsApp bhejna hai? Naam aur message bolo.")
-            return
-        }
-        val matches = whatsAppController.findContacts(contactName)
-        val finalMsg = msgText.ifBlank { "Namaste!" }
-        when {
-            matches.isEmpty() -> reply("Contacts mein '$contactName' naam ka number nahi mila.")
-            matches.size == 1 -> {
-                val m = matches.first()
-                pendingWhatsApp = PendingWhatsAppAction(m.name, m.phone, finalMsg)
-                reply("Kya main ${m.name} ko ye WhatsApp bheju: '$finalMsg'? Confirm dabao.")
-            }
-            else -> {
-                val names = matches.take(3).joinToString(", ") { it.name }
-                reply("Ek se zyada contacts mile: $names. Sahi poora naam bolo.")
-            }
-        }
     }
 
     LaunchedEffect(incomingWhatsApp) {
@@ -440,7 +474,7 @@ fun JarvisMainScreen(
         val clean = spokenText.trim()
         if (clean.isBlank()) return
 
-        val fast = CommandRouter.tryFastPath(clean)
+        val fast = CommandRouter.tryFastPath(clean, "")
         if (fast != null) {
             executeBrainAction(fast)
             return
@@ -488,7 +522,6 @@ fun JarvisMainScreen(
     val pColor = activeTheme.primaryColor
     val aColor = activeTheme.accentColor
 
-    // Vision Dialog
     if (showVisionDialog) {
         AlertDialog(
             onDismissRequest = { showVisionDialog = false },
@@ -548,7 +581,6 @@ fun JarvisMainScreen(
         )
     }
 
-    // Anime Theme & Custom Photo Picker Dialog
     if (showThemeDialog) {
         AlertDialog(
             onDismissRequest = { showThemeDialog = false },
@@ -806,6 +838,18 @@ fun JarvisMainScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                item {
+                    HudChip(
+                        label = if (contactsGranted) "CONTACTS: ON" else "CONTACTS: OFF",
+                        active = contactsGranted,
+                        primaryColor = pColor,
+                        accentColor = aColor,
+                        onClick = {
+                            if (contactsGranted) reply("Contacts permission pehle se ON hai.")
+                            else contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                        }
+                    )
+                }
                 item {
                     HudChip(
                         label = "VISION EYE",

@@ -533,7 +533,8 @@ class JarvisOverlayService : Service() {
     }
 
     private fun processBackgroundCommand(spokenText: String) {
-        val fast = CommandRouter.tryFastPath(spokenText)
+        val activePkg = JarvisHandsService.instance?.getCurrentAppPackage() ?: ""
+        val fast = CommandRouter.tryFastPath(spokenText, activePkg)
         if (fast != null) {
             executeBackgroundAction(fast)
             return
@@ -549,21 +550,6 @@ class JarvisOverlayService : Service() {
                 q.contains("open ") || q.contains("ओपन") || q.contains("kholo") || q.contains("खोलो") -> {
                     val app = q.replace("open", "").replace("ओपन", "").replace("kholo", "").replace("खोलो", "").trim()
                     executeBackgroundAction(BrainResponse("OPEN_APP", target = app))
-                }
-                q.contains("msg") || q.contains("message") || q.contains("मैसेज") || q.contains("whatsapp") || q.contains("व्हाट्सएप") -> {
-                    val contact = when {
-                        q.contains(" ko ") -> q.substringBefore(" ko ").trim().split(" ").lastOrNull() ?: ""
-                        q.contains(" को ") -> q.substringBefore(" को ").trim().split(" ").lastOrNull() ?: ""
-                        else -> ""
-                    }
-                    val msg = when {
-                        q.contains("karo ") -> q.substringAfter("karo ").trim()
-                        q.contains("करो ") -> q.substringAfter("करो ").trim()
-                        q.contains("bhejo ") -> q.substringAfter("bhejo ").trim()
-                        q.contains("भेजो ") -> q.substringAfter("भेजो ").trim()
-                        else -> "Hello"
-                    }
-                    executeBackgroundAction(BrainResponse("WHATSAPP_TEXT", target = contact, message = msg))
                 }
                 else -> speakBg("Smart AI ke liye app mein API key daal do.")
             }
@@ -645,34 +631,72 @@ class JarvisOverlayService : Service() {
             "WHATSAPP_TEXT" -> {
                 val targetName = res.target.trim()
                 val msgText = res.message.ifBlank { "Hello" }
-                if (hands != null && targetName.isNotBlank()) {
-                    mainHandler.postDelayed({
-                        hands.openChatAndTypeOnScreen(targetName, msgText) { handledOnScreen, statusMsg ->
-                            if (handledOnScreen) speakBg(statusMsg)
-                            else fallbackToContactsWhatsApp(targetName, msgText)
-                        }
-                    }, 350L)
-                } else {
-                    fallbackToContactsWhatsApp(targetName, msgText)
+                if (targetName.isBlank()) {
+                    speakBg("Kisko WhatsApp bhejna hai? Naam aur message bolo.")
+                    return
                 }
+                handleWhatsAppBackground(hands, targetName, msgText)
             }
             else -> speakBg(res.reply.ifBlank { "Samajh gaya Yogesh." })
         }
     }
 
-    private fun fallbackToContactsWhatsApp(targetName: String, msgText: String) {
-        val matches = try { whatsAppController.findContacts(targetName) } catch (_: Exception) { emptyList() }
-        if (matches.isEmpty()) {
-            speakBg("Khuli screen par aur Contacts dono mein $targetName nahi mila.")
+    private fun handleWhatsAppBackground(hands: JarvisHandsService?, targetName: String, msgText: String) {
+        if (hands != null && hands.isWhatsAppOpen()) {
+            mainHandler.postDelayed({
+                hands.openChatAndTypeOnScreen(targetName, msgText) { handledOnScreen, statusMsg ->
+                    if (handledOnScreen) {
+                        speakBg(statusMsg)
+                    } else {
+                        fallbackToContactsOrWhatsAppSearch(hands, targetName, msgText, alreadyTriedOpenApp = true)
+                    }
+                }
+            }, 500L)
             return
         }
-        resetToStandby()
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra("BG_WHATSAPP_CONTACT", targetName)
-            putExtra("BG_WHATSAPP_MSG", msgText)
+        fallbackToContactsOrWhatsAppSearch(hands, targetName, msgText, alreadyTriedOpenApp = false)
+    }
+
+    private fun fallbackToContactsOrWhatsAppSearch(
+        hands: JarvisHandsService?,
+        targetName: String,
+        msgText: String,
+        alreadyTriedOpenApp: Boolean
+    ) {
+        if (!whatsAppController.hasContactsPermission()) {
+            resetToStandby()
+            val intent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra("BG_WHATSAPP_CONTACT", targetName)
+                putExtra("BG_WHATSAPP_MSG", msgText)
+            }
+            startActivity(intent)
+            return
         }
-        startActivity(intent)
+
+        val matches = whatsAppController.findContacts(targetName)
+        if (matches.isNotEmpty()) {
+            resetToStandby()
+            val intent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra("BG_WHATSAPP_CONTACT", targetName)
+                putExtra("BG_WHATSAPP_MSG", msgText)
+            }
+            startActivity(intent)
+            return
+        }
+
+        if (hands != null && !alreadyTriedOpenApp) {
+            phoneController.openAppByName("whatsapp")
+            mainHandler.postDelayed({
+                hands.openChatAndTypeOnScreen(targetName, msgText) { handled, statusMsg ->
+                    if (handled) speakBg(statusMsg)
+                    else speakBg("Phone Contacts aur WhatsApp dono mein $targetName nahi mila.")
+                }
+            }, 1500L)
+        } else {
+            speakBg("Phone Contacts aur WhatsApp dono mein $targetName nahi mila.")
+        }
     }
 
     override fun onDestroy() {

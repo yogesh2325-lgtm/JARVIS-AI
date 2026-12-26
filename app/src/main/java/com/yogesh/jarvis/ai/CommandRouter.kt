@@ -2,78 +2,85 @@ package com.yogesh.jarvis.ai
 
 object CommandRouter {
 
+    private val commonSearchFillers = setOf(
+        "hey", "ok", "hi", "jarvis", "jarvish", "jarvi", "karvi",
+        "जार्विस", "जारविश", "कार्वी",
+        "youtube", "you", "tube", "यूट्यूब", "युटुब", "यूटुब", "यू", "ट्यूब",
+        "chrome", "क्रोम", "google", "गूगल",
+        "pe", "par", "mein", "me", "on", "in", "पे", "पर", "में", "का", "की", "के",
+        "search", "सर्च", "खोजो", "play", "प्ले", "chala", "chalao", "चला", "चलाओ",
+        "lagao", "लगाओ", "dikhao", "दिखाओ", "open", "ओपन", "kholo", "खोलो",
+        "karo", "करो", "kar", "कर", "do", "दो", "kardo", "करदो",
+        "please", "plz", "mere", "liye", "मेरे", "लिए"
+    )
+
     private fun mentionsYouTube(q: String): Boolean {
         return q.contains("youtube") || q.contains("you tube") ||
             q.contains("यूट्यूब") || q.contains("युटुब") ||
             q.contains("यूटुब") || q.contains("यू ट्यूब")
     }
 
-    fun extractYouTubeQuery(spokenText: String): String? {
-        val q = spokenText.lowercase().trim()
-        if (!mentionsYouTube(q)) return null
-        if (q.contains("auto scroll") || q.contains("auto reel") || q.contains("ऑटो स्क्रॉल") || q.contains("ऑटो रील")) {
-            return null
-        }
+    private fun mentionsChromeOrGoogle(q: String): Boolean {
+        return q.contains("chrome") || q.contains("क्रोम") ||
+            q.contains("google") || q.contains("गूगल")
+    }
 
-        val filler = setOf(
-            "hey", "ok", "hi", "jarvis", "जार्विस",
-            "youtube", "you", "tube", "यूट्यूब", "युटुब", "यूटुब", "यू", "ट्यूब",
-            "pe", "par", "mein", "me", "on", "in", "पे", "पर", "में", "का", "की", "के",
-            "search", "सर्च", "खोजो", "play", "प्ले", "chala", "chalao", "चला", "चलाओ",
-            "lagao", "लगाओ", "dikhao", "दिखाओ", "open", "ओपन", "kholo", "खोलो",
-            "karo", "करो", "kar", "कर", "do", "दो", "kardo", "करदो",
-            "please", "plz", "mere", "liye", "मेरे", "लिए"
-        )
-
+    private fun cleanSearchQuery(spokenText: String): String? {
         val words = spokenText.trim().split(Regex("\\s+")).filter { w ->
             val clean = w.lowercase().trim(',', '.', '?', '!')
-            clean.isNotBlank() && clean !in filler
+            clean.isNotBlank() && clean !in commonSearchFillers
         }
         return words.joinToString(" ").trim().ifBlank { null }
     }
 
-    fun extractChromeSearchQuery(spokenText: String): String? {
-        val q = spokenText.lowercase().trim()
-        val hasSearchWord = q.contains("search") || q.contains("सर्च") || q.contains("खोजो")
-        val mentionsOtherApp = mentionsYouTube(q) ||
-            q.contains("whatsapp") || q.contains("व्हाट्सएप") || q.contains("instagram") || q.contains("इंस्टाग्राम")
-        if (!hasSearchWord || mentionsOtherApp) return null
-
-        val filler = setOf(
-            "hey", "ok", "hi", "jarvis", "जार्विस", "chrome", "क्रोम", "google", "गूगल",
-            "pe", "par", "mein", "me", "on", "in", "पे", "पर", "में",
-            "search", "सर्च", "खोजो", "karo", "करो", "kar", "कर", "do", "दो", "kardo", "करदो",
-            "please", "plz", "mere", "liye", "मेरे", "लिए"
+    private fun extractWhatsAppFastPath(spokenText: String): BrainResponse? {
+        val regex = Regex(
+            """(?i)^(?:(?:hey|ok|hi)\s+)?(?:jarvis|jarvish|jarvi|जार्विस|जारविश)?\s*(?:(?:whatsapp|whatapp|व्हाट्सएप|व्हाट्सऐप)\s*(?:par|pe|mein|me|पर|पे|में)?\s*)?(.+?)\s+(?:ko|को)\s+(?:(?:whatsapp|whatapp|व्हाट्सएप|व्हाट्सऐप)\s+)?(?:msg|message|मैसेज)\s+(?:karo|kar\s+do|kardo|bhejo|send\s+karo|करो|कर\s+दो|भेजो)\s+(.+)$"""
         )
-        val words = spokenText.trim().split(Regex("\\s+")).filter { w ->
-            val clean = w.lowercase().trim(',', '.', '?', '!')
-            clean.isNotBlank() && clean !in filler
+        val match = regex.find(spokenText.trim()) ?: return null
+        val rawContact = match.groupValues[1]
+            .replace(Regex("""(?i)\b(hey|ok|hi|jarvis|jarvish|whatsapp|whatapp|par|pe|mein|me)\b"""), "")
+            .replace(Regex("""(जार्विस|जारविश|व्हाट्सएप|व्हाट्सऐप|पर|पे|में)"""), "")
+            .trim()
+        val msg = match.groupValues[2].trim()
+        if (rawContact.length in 2..32 && msg.isNotBlank()) {
+            return BrainResponse("WHATSAPP_TEXT", target = rawContact, message = msg)
         }
-        return words.joinToString(" ").trim().ifBlank { null }
+        return null
     }
 
-    fun tryFastPath(spokenText: String): BrainResponse? {
+    /**
+     * activeAppPkg: foreground app right before JARVIS mic opened (e.g. "com.google.android.youtube").
+     */
+    fun tryFastPath(spokenText: String, activeAppPkg: String = ""): BrainResponse? {
         val q = spokenText.lowercase().trim()
         if (q.isBlank()) return null
 
-        // 1. YouTube Voice Comment
+        val pkgLower = activeAppPkg.lowercase()
+        val isYouTubeActive = pkgLower.contains("youtube")
+
+        // 1. Instant WhatsApp Message Fast-Path (saves data + zero delay)
+        val waFast = extractWhatsAppFastPath(spokenText)
+        if (waFast != null) return waFast
+
+        // 2. YouTube Voice Comment
         if (q.contains("comment karo") || q.contains("comment kar") || q.contains("comment likho") ||
             q.contains("कमेंट करो") || q.contains("कमेंट लिखो") || q.contains("comment post")
         ) {
             val commentText = spokenText
-                .replace(Regex("(?i)(hey|ok|hi)?\\s*(jarvis|जार्विस)?\\s*(youtube|यूट्यूब|युटुब)?\\s*(par|pe|पर|पे)?\\s*(comment|कमेंट)\\s*(karo|kar do|kardo|likho|post karo|करो|लिखो|पोस्ट करो)?"), "")
+                .replace(Regex("(?i)(hey|ok|hi)?\\s*(jarvis|jarvish|जार्विस|जारविश)?\\s*(youtube|यूट्यूब|युटुब)?\\s*(par|pe|पर|पे)?\\s*(comment|कमेंट)\\s*(karo|kar do|kardo|likho|post karo|करो|लिखो|पोस्ट करो)?"), "")
                 .trim()
             if (commentText.isNotBlank()) {
                 return BrainResponse("YOUTUBE_COMMENT", message = commentText)
             }
         }
 
-        // 2. Direct YouTube App Search (ALWAYS opens YouTube app, NEVER Chrome!)
+        // 3. Explicit YouTube Search (when user names YouTube)
         if (mentionsYouTube(q) &&
             !q.contains("auto scroll") && !q.contains("auto reel") &&
             !q.contains("ऑटो स्क्रॉल") && !q.contains("ऑटो रील")
         ) {
-            val ytQuery = extractYouTubeQuery(spokenText)
+            val ytQuery = cleanSearchQuery(spokenText)
             return if (ytQuery != null) {
                 BrainResponse("YOUTUBE_SEARCH", target = ytQuery)
             } else {
@@ -81,13 +88,28 @@ object CommandRouter {
             }
         }
 
-        // 3. Direct Unfiltered Chrome Search
-        val chromeQuery = extractChromeSearchQuery(spokenText)
-        if (chromeQuery != null) {
-            return BrainResponse("SEARCH_CHROME", target = chromeQuery)
+        // 4. Context-Aware Search:
+        //    - If YouTube is currently open AND user didn't say "Chrome/Google", search INSIDE YouTube!
+        //    - Otherwise search in Chrome!
+        val hasSearchWord = q.contains("search") || q.contains("सर्च") || q.contains("खोजो")
+        val hasPlayWord = q.contains("play ") || q.contains("chalao") || q.contains("चलाओ") || q.contains("lagao") || q.contains("लगाओ")
+        val mentionsOtherApp = q.contains("whatsapp") || q.contains("व्हाट्सएप") || q.contains("instagram") || q.contains("इंस्टाग्राम")
+
+        if (isYouTubeActive && !mentionsChromeOrGoogle(q) && !mentionsOtherApp && (hasSearchWord || hasPlayWord)) {
+            val query = cleanSearchQuery(spokenText)
+            if (query != null) {
+                return BrainResponse("YOUTUBE_SEARCH", target = query)
+            }
         }
 
-        // 4. Smart Multi-Step Routines
+        if (hasSearchWord && !mentionsOtherApp) {
+            val chromeQuery = cleanSearchQuery(spokenText)
+            if (chromeQuery != null) {
+                return BrainResponse("SEARCH_CHROME", target = chromeQuery)
+            }
+        }
+
+        // 5. Smart Multi-Step Routines
         if (q.contains("study mode") || q.contains("पढ़ाई मोड") || q.contains("padhai mode")) {
             val mins = Regex("\\d+").find(q)?.value ?: "25"
             return BrainResponse("STUDY_MODE", target = mins)
@@ -96,7 +118,7 @@ object CommandRouter {
             return BrainResponse("NIGHT_MODE")
         }
 
-        // 5. Auto-Scroll / Auto-Reel
+        // 6. Auto-Scroll / Auto-Reel
         val hasStopWord = q.contains("stop") || q.contains("band") || q.contains("बंद") || q.contains("रोक") || q.contains("rok") || q.contains("ruk")
         val hasAutoOrReelScroll = q.contains("auto scroll") || q.contains("autoscroll") ||
             q.contains("auto reel") || q.contains("autoreel") ||
@@ -136,7 +158,7 @@ object CommandRouter {
             return BrainResponse("AUTO_SCROLL_STOP", reply = "Auto scroll band kar diya hai.")
         }
 
-        // 6. Single Next / Previous Reel
+        // 7. Single Next / Previous Reel
         if (q.contains("next reel") || q.contains("agla reel") || q.contains("अगला रील") ||
             q.contains("अगला वीडियो") || q.contains("next video") || q.contains("next short") ||
             q.contains("अगला शॉर्ट") || q == "scroll" || q == "स्क्रॉल" || q.contains("scroll karo") || q.contains("स्क्रॉल करो")
@@ -150,7 +172,7 @@ object CommandRouter {
             return BrainResponse("SCROLL_PREV")
         }
 
-        // 7. Instant Hardware & Navigation Controls
+        // 8. Hardware & Navigation Controls
         if (q.contains("flashlight") || q.contains("torch") || q.contains("टॉर्च") || q.contains("फ्लैशलाइट")) {
             val off = q.contains("off") || q.contains("band") || q.contains("ऑफ") || q.contains("बंद")
             return BrainResponse(if (off) "FLASHLIGHT_OFF" else "FLASHLIGHT_ON")
