@@ -233,6 +233,69 @@ class JarvisHandsService : AccessibilityService() {
         return clickNodeOrParent(match)
     }
 
+    fun postYouTubeComment(commentText: String, onDone: (Boolean, String) -> Unit) {
+        handler.post {
+            val root = rootInActiveWindow
+            if (root == null) {
+                onDone(false, "Pehle YouTube video kholo.")
+                return@post
+            }
+
+            // If comment EditText is already open, type immediately
+            val openEdit = findEditableNode(root)
+            if (openEdit != null) {
+                val args = Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, commentText)
+                }
+                openEdit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                openEdit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                onDone(true, "Comment type kar diya hai, Send dabao.")
+                return@post
+            }
+
+            // Otherwise tap Comments / Add a comment
+            val commentNode = findNodeByTextRecursive(root, "add a comment")
+                ?: findNodeByTextRecursive(root, "comments")
+                ?: findNodeByTextRecursive(root, "comment")
+
+            if (commentNode != null && clickNodeOrParent(commentNode)) {
+                handler.postDelayed({
+                    val r2 = rootInActiveWindow
+                    val edit2 = findEditableNode(r2)
+                    if (edit2 != null) {
+                        val args = Bundle().apply {
+                            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, commentText)
+                        }
+                        edit2.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                        edit2.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                        onDone(true, "YouTube comment type kar diya hai, Send dabao.")
+                    } else {
+                        val addBox = findNodeByTextRecursive(r2, "add a comment")
+                        if (addBox != null && clickNodeOrParent(addBox)) {
+                            handler.postDelayed({
+                                val edit3 = findEditableNode(rootInActiveWindow)
+                                if (edit3 != null) {
+                                    val args = Bundle().apply {
+                                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, commentText)
+                                    }
+                                    edit3.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                                    edit3.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                                    onDone(true, "YouTube comment type kar diya hai, Send dabao.")
+                                } else {
+                                    onDone(false, "Comment box open nahi ho paya.")
+                                }
+                            }, 650L)
+                        } else {
+                            onDone(false, "YouTube comment box nahi mila.")
+                        }
+                    }
+                }, 800L)
+            } else {
+                onDone(false, "Screen par YouTube Comments button nahi mila.")
+            }
+        }
+    }
+
     fun openChatAndTypeOnScreen(
         targetName: String,
         message: String,

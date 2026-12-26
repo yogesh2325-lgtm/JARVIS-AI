@@ -59,7 +59,7 @@ class PhoneController(private val context: Context) {
         val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         val charging = bm.isCharging
         val status = if (charging) "aur phone charge ho raha hai" else "aur charger connected nahi hai"
-        return "Abhi battery $level percent hai,$status."
+        return "Abhi battery $level percent hai, $status."
     }
 
     fun openCamera(): String {
@@ -120,6 +120,56 @@ class PhoneController(private val context: Context) {
         }
     }
 
+    fun startStudyMode(minutes: Int = 25): String {
+        try {
+            val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+        } catch (_: Exception) {}
+        setTimer(minutes)
+        return "Study mode active! Media mute kar diya hai aur $minutes minute ka focus timer laga raha hoon. All the best Yogesh!"
+    }
+
+    fun startNightMode(): String {
+        setFlashlight(false)
+        try {
+            val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+        } catch (_: Exception) {}
+        return "Night mode on! Flashlight band aur volume mute kar diya hai. Good night Yogesh!"
+    }
+
+    fun searchInYouTube(query: String): String {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return openAppByName("youtube")
+        return try {
+            val ytSearch = Intent(Intent.ACTION_SEARCH).apply {
+                setPackage("com.google.android.youtube")
+                putExtra("query", cleanQuery)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(ytSearch)
+            } catch (_: Exception) {
+                val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
+                val ytUrl = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded")).apply {
+                    setPackage("com.google.android.youtube")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                try {
+                    context.startActivity(ytUrl)
+                } catch (_: Exception) {
+                    val webFallback = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(webFallback)
+                }
+            }
+            "YouTube par $cleanQuery search kar raha hoon."
+        } catch (e: Exception) {
+            "YouTube par search nahi ho paya."
+        }
+    }
+
     fun searchInChrome(query: String): String {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return openAppByName("chrome")
@@ -146,7 +196,7 @@ class PhoneController(private val context: Context) {
 
     fun openAppByName(rawName: String): String {
         val hindiMap = mapOf(
-            "युटुब" to "youtube", "यूट्यूब" to "youtube", "यूटुब" to "youtube",
+            "युटुब" to "youtube", "यूट्यूब" to "youtube", "यूटुब" to "youtube", "यू ट्यूब" to "youtube",
             "इंस्टाग्राम" to "instagram", "इंस्टा" to "instagram",
             "व्हाट्सएप" to "whatsapp", "व्हाट्सऐप" to "whatsapp",
             "क्रोम" to "chrome", "गूगल" to "google",

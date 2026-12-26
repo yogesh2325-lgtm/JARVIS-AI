@@ -2,10 +2,40 @@ package com.yogesh.jarvis.ai
 
 object CommandRouter {
 
+    private fun mentionsYouTube(q: String): Boolean {
+        return q.contains("youtube") || q.contains("you tube") ||
+            q.contains("यूट्यूब") || q.contains("युटुब") ||
+            q.contains("यूटुब") || q.contains("यू ट्यूब")
+    }
+
+    fun extractYouTubeQuery(spokenText: String): String? {
+        val q = spokenText.lowercase().trim()
+        if (!mentionsYouTube(q)) return null
+        if (q.contains("auto scroll") || q.contains("auto reel") || q.contains("ऑटो स्क्रॉल") || q.contains("ऑटो रील")) {
+            return null
+        }
+
+        val filler = setOf(
+            "hey", "ok", "hi", "jarvis", "जार्विस",
+            "youtube", "you", "tube", "यूट्यूब", "युटुब", "यूटुब", "यू", "ट्यूब",
+            "pe", "par", "mein", "me", "on", "in", "पे", "पर", "में", "का", "की", "के",
+            "search", "सर्च", "खोजो", "play", "प्ले", "chala", "chalao", "चला", "चलाओ",
+            "lagao", "लगाओ", "dikhao", "दिखाओ", "open", "ओपन", "kholo", "खोलो",
+            "karo", "करो", "kar", "कर", "do", "दो", "kardo", "करदो",
+            "please", "plz", "mere", "liye", "मेरे", "लिए"
+        )
+
+        val words = spokenText.trim().split(Regex("\\s+")).filter { w ->
+            val clean = w.lowercase().trim(',', '.', '?', '!')
+            clean.isNotBlank() && clean !in filler
+        }
+        return words.joinToString(" ").trim().ifBlank { null }
+    }
+
     fun extractChromeSearchQuery(spokenText: String): String? {
         val q = spokenText.lowercase().trim()
         val hasSearchWord = q.contains("search") || q.contains("सर्च") || q.contains("खोजो")
-        val mentionsOtherApp = q.contains("youtube") || q.contains("यूट्यूब") || q.contains("युटुब") ||
+        val mentionsOtherApp = mentionsYouTube(q) ||
             q.contains("whatsapp") || q.contains("व्हाट्सएप") || q.contains("instagram") || q.contains("इंस्टाग्राम")
         if (!hasSearchWord || mentionsOtherApp) return null
 
@@ -22,21 +52,51 @@ object CommandRouter {
         return words.joinToString(" ").trim().ifBlank { null }
     }
 
-    /**
-     * Instant local fast-path for phone controls, Chrome search, and Reels/Shorts auto-scroll.
-     * Returns null when the query should be handled by Gemini AI Brain.
-     */
     fun tryFastPath(spokenText: String): BrainResponse? {
         val q = spokenText.lowercase().trim()
         if (q.isBlank()) return null
 
-        // 1. Direct Unfiltered Chrome Search
+        // 1. YouTube Voice Comment
+        if (q.contains("comment karo") || q.contains("comment kar") || q.contains("comment likho") ||
+            q.contains("कमेंट करो") || q.contains("कमेंट लिखो") || q.contains("comment post")
+        ) {
+            val commentText = spokenText
+                .replace(Regex("(?i)(hey|ok|hi)?\\s*(jarvis|जार्विस)?\\s*(youtube|यूट्यूब|युटुब)?\\s*(par|pe|पर|पे)?\\s*(comment|कमेंट)\\s*(karo|kar do|kardo|likho|post karo|करो|लिखो|पोस्ट करो)?"), "")
+                .trim()
+            if (commentText.isNotBlank()) {
+                return BrainResponse("YOUTUBE_COMMENT", message = commentText)
+            }
+        }
+
+        // 2. Direct YouTube App Search (ALWAYS opens YouTube app, NEVER Chrome!)
+        if (mentionsYouTube(q) &&
+            !q.contains("auto scroll") && !q.contains("auto reel") &&
+            !q.contains("ऑटो स्क्रॉल") && !q.contains("ऑटो रील")
+        ) {
+            val ytQuery = extractYouTubeQuery(spokenText)
+            return if (ytQuery != null) {
+                BrainResponse("YOUTUBE_SEARCH", target = ytQuery)
+            } else {
+                BrainResponse("OPEN_APP", target = "youtube")
+            }
+        }
+
+        // 3. Direct Unfiltered Chrome Search
         val chromeQuery = extractChromeSearchQuery(spokenText)
         if (chromeQuery != null) {
             return BrainResponse("SEARCH_CHROME", target = chromeQuery)
         }
 
-        // 2. Auto-Scroll / Auto-Reel (STOP or START)
+        // 4. Smart Multi-Step Routines
+        if (q.contains("study mode") || q.contains("पढ़ाई मोड") || q.contains("padhai mode")) {
+            val mins = Regex("\\d+").find(q)?.value ?: "25"
+            return BrainResponse("STUDY_MODE", target = mins)
+        }
+        if (q.contains("night mode") || q.contains("नाइट मोड") || q.contains("good night jarvis")) {
+            return BrainResponse("NIGHT_MODE")
+        }
+
+        // 5. Auto-Scroll / Auto-Reel
         val hasStopWord = q.contains("stop") || q.contains("band") || q.contains("बंद") || q.contains("रोक") || q.contains("rok") || q.contains("ruk")
         val hasAutoOrReelScroll = q.contains("auto scroll") || q.contains("autoscroll") ||
             q.contains("auto reel") || q.contains("autoreel") ||
@@ -61,7 +121,7 @@ object CommandRouter {
             }
             val appHint = when {
                 q.contains("instagram") || q.contains("insta") || q.contains("इंस्टा") -> "instagram"
-                q.contains("youtube") || q.contains("short") || q.contains("यूट्यूब") || q.contains("युटुब") -> "youtube"
+                mentionsYouTube(q) || q.contains("short") -> "youtube"
                 else -> ""
             }
             return BrainResponse(
@@ -72,12 +132,11 @@ object CommandRouter {
             )
         }
 
-        // Stop scroll even if user just says "scroll band karo" / "reels roko"
         if (hasStopWord && (q.contains("scroll") || q.contains("स्क्रॉल") || q.contains("reel") || q.contains("रील"))) {
             return BrainResponse("AUTO_SCROLL_STOP", reply = "Auto scroll band kar diya hai.")
         }
 
-        // 3. Single Next / Previous Reel
+        // 6. Single Next / Previous Reel
         if (q.contains("next reel") || q.contains("agla reel") || q.contains("अगला रील") ||
             q.contains("अगला वीडियो") || q.contains("next video") || q.contains("next short") ||
             q.contains("अगला शॉर्ट") || q == "scroll" || q == "स्क्रॉल" || q.contains("scroll karo") || q.contains("स्क्रॉल करो")
@@ -91,7 +150,7 @@ object CommandRouter {
             return BrainResponse("SCROLL_PREV")
         }
 
-        // 4. Instant Hardware & Navigation Controls
+        // 7. Instant Hardware & Navigation Controls
         if (q.contains("flashlight") || q.contains("torch") || q.contains("टॉर्च") || q.contains("फ्लैशलाइट")) {
             val off = q.contains("off") || q.contains("band") || q.contains("ऑफ") || q.contains("बंद")
             return BrainResponse(if (off) "FLASHLIGHT_OFF" else "FLASHLIGHT_ON")

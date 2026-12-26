@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -55,7 +57,9 @@ import com.yogesh.jarvis.ai.GeminiBrain
 import com.yogesh.jarvis.service.JarvisHandsService
 import com.yogesh.jarvis.service.JarvisOverlayService
 import com.yogesh.jarvis.ui.ArcReactorVisualizer
+import com.yogesh.jarvis.ui.JarvisThemeManager
 import com.yogesh.jarvis.voice.JarvisVoiceManager
+import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -90,6 +94,17 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun bitmapToCompressedJpeg(src: Bitmap): ByteArray {
+    val maxSide = 1024
+    val scale = minOf(maxSide.toFloat() / src.width, maxSide.toFloat() / src.height, 1f)
+    val resized = if (scale < 1f) {
+        Bitmap.createScaledBitmap(src, (src.width * scale).toInt(), (src.height * scale).toInt(), true)
+    } else src
+    val out = ByteArrayOutputStream()
+    resized.compress(Bitmap.CompressFormat.JPEG, 82, out)
+    return out.toByteArray()
+}
+
 @Composable
 fun JarvisMainScreen(
     incomingWhatsApp: Pair<String, String>?,
@@ -105,7 +120,13 @@ fun JarvisMainScreen(
 
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
     var preferredModel by remember { mutableStateOf(prefs.getString("gemini_model", "gemini-2.5-flash") ?: "gemini-2.5-flash") }
+    var activeTheme by remember { mutableStateOf(JarvisThemeManager.getSelectedTheme(context)) }
+    var customAvatar by remember { mutableStateOf(JarvisThemeManager.loadCustomAvatar(context)) }
+
     var showApiDialog by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
+    var showVisionDialog by remember { mutableStateOf(false) }
+    var visionPrompt by remember { mutableStateOf("") }
 
     var jarvisState by remember { mutableStateOf("IDLE") }
     var rmsLevel by remember { mutableFloatStateOf(0f) }
@@ -126,7 +147,7 @@ fun JarvisMainScreen(
             listOf(
                 ChatMessage(
                     "JARVIS",
-                    "Namaste Yogesh! Mark V Offline Wake AI ready hai. 'HEY JARVIS' dabao (1 baar 36MB offline engine download hoga), phir bina tap kiye 'Hey Jarvis' aur 'Auto reel chalu karo' sab turant chalega!"
+                    "Namaste Yogesh! Mark VI online hai — Direct YouTube Search/Comments, Vision Eye (Camera/Photo Solver), aur Anime Character Theme Switcher ready hai!"
                 )
             )
         )
@@ -143,6 +164,72 @@ fun JarvisMainScreen(
         if (text.isBlank()) return
         messages = messages + ChatMessage("JARVIS", text)
         voiceManager?.speak(text)
+    }
+
+    fun notifyBubbleThemeRefresh() {
+        if (JarvisOverlayService.isRunning) {
+            val svc = Intent(context, JarvisOverlayService::class.java).apply {
+                action = JarvisOverlayService.ACTION_REFRESH_THEME
+            }
+            try { context.startService(svc) } catch (_: Exception) {}
+        }
+    }
+
+    fun runVisionAnalysis(bitmap: Bitmap) {
+        val prompt = visionPrompt.trim()
+        visionPrompt = ""
+        messages = messages + ChatMessage("YOGESH", if (prompt.isNotBlank()) "[Photo] $prompt" else "[Photo bheji hai — Analyze karo]")
+        jarvisState = "THINKING"
+        val jpegBytes = bitmapToCompressedJpeg(bitmap)
+        geminiBrain.analyzeImage(apiKey, preferredModel, jpegBytes, prompt) { answer ->
+            jarvisState = "IDLE"
+            reply(answer)
+        }
+    }
+
+    val visionCameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicturePreview()
+    ) { bmp: Bitmap? ->
+        if (bmp != null) runVisionAnalysis(bmp)
+        else reply("Camera se photo cancel ho gayi.")
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) visionCameraLauncher.launch(null)
+        else reply("Vision camera use karne ke liye Camera permission zaroori hai.")
+    }
+
+    val visionGalleryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                val bmp = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                if (bmp != null) runVisionAnalysis(bmp)
+                else reply("Photo read nahi ho payi.")
+            } catch (_: Exception) {
+                reply("Photo load karne mein error aaya.")
+            }
+        }
+    }
+
+    val avatarGalleryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                val bmp = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                if (bmp != null) {
+                    customAvatar = JarvisThemeManager.saveCustomAvatar(context, bmp)
+                    notifyBubbleThemeRefresh()
+                    reply("Naya Anime Character Avatar set ho gaya hai!")
+                }
+            } catch (_: Exception) {
+                reply("Avatar photo set nahi ho payi.")
+            }
+        }
     }
 
     var pendingMediaMime by remember { mutableStateOf("image/*") }
@@ -208,10 +295,7 @@ fun JarvisMainScreen(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(svc)
         else context.startService(svc)
         if (nextEnable) {
-            messages = messages + ChatMessage(
-                "JARVIS",
-                "Offline 'Hey Jarvis' AI start ho raha hai! Upar status mein ACTIVE likha aate hi app minimize karke 'Hey Jarvis' bolo."
-            )
+            messages = messages + ChatMessage("JARVIS", "Offline 'Hey Jarvis' AI start ho raha hai!")
         } else {
             reply("Offline 'Hey Jarvis' Mode band kar diya.")
         }
@@ -261,7 +345,18 @@ fun JarvisMainScreen(
     fun executeBrainAction(res: BrainResponse) {
         val hands = JarvisHandsService.instance
         when (res.action) {
+            "YOUTUBE_SEARCH" -> reply(phoneController.searchInYouTube(res.target))
+            "YOUTUBE_COMMENT" -> {
+                if (hands == null) { openAccessibilitySettings(); return }
+                reply("YouTube video par comment type kar raha hoon.")
+                activity?.moveTaskToBack(true)
+                uiHandler.postDelayed({
+                    hands.postYouTubeComment(res.message) { _, status -> voiceManager?.speak(status) }
+                }, 700)
+            }
             "SEARCH_CHROME" -> reply(phoneController.searchInChrome(res.target))
+            "STUDY_MODE" -> reply(phoneController.startStudyMode(res.target.toIntOrNull() ?: 25))
+            "NIGHT_MODE" -> reply(phoneController.startNightMode())
             "FLASHLIGHT_ON" -> reply(phoneController.setFlashlight(true))
             "FLASHLIGHT_OFF" -> reply(phoneController.setFlashlight(false))
             "BATTERY" -> reply(phoneController.getBatteryInfo())
@@ -345,7 +440,6 @@ fun JarvisMainScreen(
         val clean = spokenText.trim()
         if (clean.isBlank()) return
 
-        // Fast-path runs FIRST before GeminiBrain so auto-reel/scroll/chrome work 100% instantly!
         val fast = CommandRouter.tryFastPath(clean)
         if (fast != null) {
             executeBrainAction(fast)
@@ -391,48 +485,175 @@ fun JarvisMainScreen(
         onDispose { manager.destroy() }
     }
 
+    val pColor = activeTheme.primaryColor
+    val aColor = activeTheme.accentColor
+
+    // Vision Dialog
+    if (showVisionDialog) {
+        AlertDialog(
+            onDismissRequest = { showVisionDialog = false },
+            containerColor = activeTheme.bgMidColor,
+            titleContentColor = pColor,
+            textContentColor = Color.White,
+            title = { Text("JARVIS Vision Eye", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Koi bhi notebook question, diagram ya photo dikhao (optional sawal likho):", fontSize = 12.sp, color = aColor)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(activeTheme.bgTopColor)
+                            .border(1.dp, pColor.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                            .padding(10.dp)
+                    ) {
+                        if (visionPrompt.isEmpty()) {
+                            Text("e.g. Is question ko solve karo...", color = Color.Gray, fontSize = 12.sp)
+                        }
+                        BasicTextField(
+                            value = visionPrompt,
+                            onValueChange = { visionPrompt = it },
+                            textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                            cursorBrush = SolidColor(pColor),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                showVisionDialog = false
+                                val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                                if (hasCam) visionCameraLauncher.launch(null)
+                                else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = pColor, contentColor = Color.Black),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Camera", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+
+                        Button(
+                            onClick = {
+                                showVisionDialog = false
+                                visionGalleryLauncher.launch("image/*")
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = aColor, contentColor = Color.Black),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Gallery", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showVisionDialog = false }) { Text("Close", color = Color(0xFFFF6B6B)) }
+            }
+        )
+    }
+
+    // Anime Theme & Custom Photo Picker Dialog
+    if (showThemeDialog) {
+        AlertDialog(
+            onDismissRequest = { showThemeDialog = false },
+            containerColor = activeTheme.bgMidColor,
+            titleContentColor = pColor,
+            textContentColor = Color.White,
+            title = { Text("Anime Theme & Character", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Apna Anime Aura select karo:", fontSize = 12.sp, color = aColor)
+                    JarvisThemeManager.themes.forEach { t ->
+                        val selected = t.id == activeTheme.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) t.primaryColor.copy(alpha = 0.25f) else activeTheme.bgTopColor)
+                                .border(1.dp, t.primaryColor, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    JarvisThemeManager.saveThemeId(context, t.id)
+                                    activeTheme = t
+                                    notifyBubbleThemeRefresh()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("${t.bubbleSymbol}  ${t.name}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text(t.subtitle, color = t.accentColor, fontSize = 10.sp)
+                            }
+                            if (selected) Text("ACTIVE", color = t.primaryColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Button(
+                        onClick = {
+                            showThemeDialog = false
+                            avatarGalleryLauncher.launch("image/*")
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = pColor, contentColor = Color.Black),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Gallery se Anime Photo Lagao", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+
+                    if (customAvatar != null) {
+                        TextButton(
+                            onClick = {
+                                JarvisThemeManager.clearCustomAvatar(context)
+                                customAvatar = null
+                                notifyBubbleThemeRefresh()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Custom Photo Hatao", color = Color(0xFFFF6B6B), fontSize = 12.sp) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showThemeDialog = false }) { Text("Done", color = pColor) }
+            }
+        )
+    }
+
     if (showApiDialog) {
         var tempKey by remember { mutableStateOf(apiKey) }
         var tempModel by remember { mutableStateOf(preferredModel) }
         AlertDialog(
             onDismissRequest = { showApiDialog = false },
-            containerColor = Color(0xFF0A192F),
-            titleContentColor = Color(0xFF00E5FF),
+            containerColor = activeTheme.bgMidColor,
+            titleContentColor = pColor,
             textContentColor = Color.White,
             title = { Text("Gemini AI Brain Setup", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Apni Google AI Studio API Key yahan paste karo:", fontSize = 12.sp, color = Color(0xFF7AD7F0))
+                    Text("Apni Google AI Studio API Key yahan paste karo:", fontSize = 12.sp, color = aColor)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF030D1A))
-                            .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                            .background(activeTheme.bgTopColor)
+                            .border(1.dp, pColor.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
                             .padding(10.dp)
                     ) {
                         BasicTextField(
                             value = tempKey,
                             onValueChange = { tempKey = it },
                             textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
-                            cursorBrush = SolidColor(Color(0xFF00E5FF)),
+                            cursorBrush = SolidColor(pColor),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    Text("Model Name (default: gemini-2.5-flash):", fontSize = 11.sp, color = Color(0xFF7AD7F0))
+                    Text("Model Name (default: gemini-2.5-flash):", fontSize = 11.sp, color = aColor)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF030D1A))
-                            .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                            .background(activeTheme.bgTopColor)
+                            .border(1.dp, pColor.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
                             .padding(10.dp)
                     ) {
                         BasicTextField(
                             value = tempModel,
                             onValueChange = { tempModel = it },
-                            textStyle = TextStyle(color = Color(0xFF00FFB2), fontSize = 13.sp),
-                            cursorBrush = SolidColor(Color(0xFF00E5FF)),
+                            textStyle = TextStyle(color = aColor, fontSize = 13.sp),
+                            cursorBrush = SolidColor(pColor),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -450,7 +671,7 @@ fun JarvisMainScreen(
                         showApiDialog = false
                         reply("Gemini AI Brain activate ho gaya hai Yogesh!")
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E5FF), contentColor = Color(0xFF030712))
+                    colors = ButtonDefaults.buttonColors(containerColor = pColor, contentColor = Color.Black)
                 ) { Text("Save Key") }
             },
             dismissButton = {
@@ -462,14 +683,14 @@ fun JarvisMainScreen(
     pendingWhatsApp?.let { action ->
         AlertDialog(
             onDismissRequest = { pendingWhatsApp = null },
-            containerColor = Color(0xFF0A192F),
-            titleContentColor = Color(0xFF00E5FF),
+            containerColor = activeTheme.bgMidColor,
+            titleContentColor = pColor,
             textContentColor = Color.White,
             title = { Text("Confirm WhatsApp Message", fontWeight = FontWeight.Bold) },
             text = {
                 Column {
-                    Text("Contact: ${action.contactName}", color = Color(0xFF00FFB2))
-                    Text("Number: +${action.phoneNumber}", fontSize = 12.sp, color = Color(0xFF7AD7F0))
+                    Text("Contact: ${action.contactName}", color = aColor)
+                    Text("Number: +${action.phoneNumber}", fontSize = 12.sp, color = pColor)
                     Spacer(modifier = Modifier.height(8.dp))
                     Text("Message: \"${action.message}\"")
                 }
@@ -480,7 +701,7 @@ fun JarvisMainScreen(
                         pendingWhatsApp = null
                         reply(whatsAppController.openWhatsAppChat(action))
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E5FF), contentColor = Color(0xFF030712))
+                    colors = ButtonDefaults.buttonColors(containerColor = pColor, contentColor = Color.Black)
                 ) { Text("Confirm & Open") }
             },
             dismissButton = {
@@ -495,10 +716,10 @@ fun JarvisMainScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF020611), Color(0xFF061529), Color(0xFF020611))))
+            .background(Brush.verticalGradient(listOf(activeTheme.bgTopColor, activeTheme.bgMidColor, activeTheme.bgTopColor)))
     ) {
         Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
-            val c = Color(0xFF00E5FF).copy(alpha = 0.42f)
+            val c = pColor.copy(alpha = 0.45f)
             val len = 36f
             val stroke = 3f
             drawLine(c, Offset(0f, 0f), Offset(len, 0f), stroke)
@@ -525,9 +746,9 @@ fun JarvisMainScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("BAT $batteryPct%", color = Color(0xFF00FFB2), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text("J.A.R.V.I.S", color = Color(0xFF00E5FF), fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = 5.sp)
-                Text(timeNow, color = Color(0xFF7AD7F0), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("BAT $batteryPct%", color = aColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("J.A.R.V.I.S", color = pColor, fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = 5.sp)
+                Text(timeNow, color = aColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
 
             Text(
@@ -537,24 +758,30 @@ fun JarvisMainScreen(
                     jarvisState == "SPEAKING" -> "● SPEAKING..."
                     wakeStatus.isNotBlank() -> "● $wakeStatus"
                     wakeModeOn -> "● OFFLINE 'HEY JARVIS' ACTIVE"
-                    apiKey.isNotBlank() -> "● ULTRA MARK V • AI ONLINE"
-                    else -> "● MARK V • ADD API KEY"
+                    else -> "● ${activeTheme.subtitle}"
                 },
                 color = when {
-                    jarvisState == "LISTENING" -> Color(0xFF00FFB2)
+                    jarvisState == "LISTENING" -> aColor
                     jarvisState == "THINKING" || wakeStatus.contains("%") -> Color(0xFFFFB703)
-                    wakeModeOn -> Color(0xFFA855F7)
-                    else -> Color(0xFF7AD7F0)
+                    else -> pColor.copy(alpha = 0.85f)
                 },
                 fontSize = 10.sp,
                 letterSpacing = 1.5.sp
             )
 
             Spacer(modifier = Modifier.height(4.dp))
-            ArcReactorVisualizer(state = jarvisState, rmsLevel = rmsLevel)
+            Box(modifier = Modifier.clickable { showThemeDialog = true }) {
+                ArcReactorVisualizer(
+                    state = jarvisState,
+                    rmsLevel = rmsLevel,
+                    primaryColor = pColor,
+                    accentColor = aColor,
+                    avatarBitmap = customAvatar
+                )
+            }
 
             Row(
-                modifier = Modifier.height(18.dp),
+                modifier = Modifier.height(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -562,15 +789,15 @@ fun JarvisMainScreen(
                     Box(
                         modifier = Modifier
                             .width(4.dp)
-                            .height((4f + (rmsLevel * 15f * w)).dp)
+                            .height((4f + (rmsLevel * 14f * w)).dp)
                             .clip(RoundedCornerShape(4.dp))
-                            .background(if (jarvisState == "LISTENING") Color(0xFF00FFB2) else Color(0xFF00E5FF).copy(alpha = 0.45f))
+                            .background(if (jarvisState == "LISTENING") aColor else pColor.copy(alpha = 0.45f))
                     )
                 }
             }
 
             if (liveTranscript.isNotBlank()) {
-                Text(text = liveTranscript, color = Color(0xFF00FFB2), fontSize = 12.sp)
+                Text(text = liveTranscript, color = aColor, fontSize = 12.sp)
             }
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -581,8 +808,28 @@ fun JarvisMainScreen(
             ) {
                 item {
                     HudChip(
+                        label = "VISION EYE",
+                        active = true,
+                        primaryColor = pColor,
+                        accentColor = aColor,
+                        onClick = { showVisionDialog = true }
+                    )
+                }
+                item {
+                    HudChip(
+                        label = "THEME: ${activeTheme.name.uppercase().substringBefore(" ")}",
+                        active = true,
+                        primaryColor = pColor,
+                        accentColor = aColor,
+                        onClick = { showThemeDialog = true }
+                    )
+                }
+                item {
+                    HudChip(
                         label = if (wakeModeOn) "HEY JARVIS: ON" else "HEY JARVIS: OFF",
                         active = wakeModeOn,
+                        primaryColor = pColor,
+                        accentColor = aColor,
                         onClick = { toggleHandsFreeWake() }
                     )
                 }
@@ -590,6 +837,8 @@ fun JarvisMainScreen(
                     HudChip(
                         label = if (apiKey.isNotBlank()) "BRAIN: ON" else "API KEY",
                         active = apiKey.isNotBlank(),
+                        primaryColor = pColor,
+                        accentColor = aColor,
                         onClick = { showApiDialog = true }
                     )
                 }
@@ -597,6 +846,8 @@ fun JarvisMainScreen(
                     HudChip(
                         label = if (handsReady) "HANDS: ON" else "HANDS: OFF",
                         active = handsReady,
+                        primaryColor = pColor,
+                        accentColor = aColor,
                         onClick = { openAccessibilitySettings() }
                     )
                 }
@@ -604,6 +855,8 @@ fun JarvisMainScreen(
                     HudChip(
                         label = if (bgBubbleOn) "BUBBLE: ON" else "BUBBLE: OFF",
                         active = bgBubbleOn,
+                        primaryColor = pColor,
+                        accentColor = aColor,
                         onClick = { toggleBackgroundBubble() }
                     )
                 }
@@ -611,6 +864,8 @@ fun JarvisMainScreen(
                     HudChip(
                         label = if (autoScrolling) "STOP REELS" else "AUTO REELS",
                         active = autoScrolling,
+                        primaryColor = pColor,
+                        accentColor = aColor,
                         onClick = {
                             if (autoScrolling) executeBrainAction(BrainResponse("AUTO_SCROLL_STOP"))
                             else executeBrainAction(BrainResponse("AUTO_SCROLL_START", target = "10"))
@@ -627,8 +882,8 @@ fun JarvisMainScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF08172B).copy(alpha = 0.72f))
-                    .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.3f), RoundedCornerShape(16.dp))
+                    .background(activeTheme.bgTopColor.copy(alpha = 0.72f))
+                    .border(1.dp, pColor.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -640,7 +895,7 @@ fun JarvisMainScreen(
                     ) {
                         Text(
                             text = msg.sender,
-                            color = if (isUser) Color(0xFF00FFB2) else Color(0xFF00E5FF),
+                            color = if (isUser) aColor else pColor,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.5.sp
@@ -649,7 +904,10 @@ fun JarvisMainScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(if (isUser) Color(0xFF004D40).copy(alpha = 0.8f) else Color(0xFF0D253F).copy(alpha = 0.92f))
+                                .background(
+                                    if (isUser) aColor.copy(alpha = 0.22f)
+                                    else activeTheme.bgMidColor.copy(alpha = 0.92f)
+                                )
                                 .padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Text(text = msg.text, color = Color.White, fontSize = 14.sp)
@@ -660,7 +918,6 @@ fun JarvisMainScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Type-to-JARVIS Input + Mic Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -670,18 +927,18 @@ fun JarvisMainScreen(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(24.dp))
-                        .background(Color(0xFF08172B))
-                        .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.45f), RoundedCornerShape(24.dp))
+                        .background(activeTheme.bgTopColor)
+                        .border(1.dp, pColor.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     if (typedInput.isEmpty()) {
-                        Text("Command ya sawal likho...", color = Color(0xFF7AD7F0).copy(alpha = 0.5f), fontSize = 13.sp)
+                        Text("Command ya sawal likho...", color = aColor.copy(alpha = 0.55f), fontSize = 13.sp)
                     }
                     BasicTextField(
                         value = typedInput,
                         onValueChange = { typedInput = it },
                         textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-                        cursorBrush = SolidColor(Color(0xFF00E5FF)),
+                        cursorBrush = SolidColor(pColor),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -696,8 +953,8 @@ fun JarvisMainScreen(
                             processCommand(cmd)
                         },
                         shape = CircleShape,
-                        containerColor = Color(0xFF00FFB2),
-                        contentColor = Color(0xFF030712),
+                        containerColor = aColor,
+                        contentColor = Color.Black,
                         modifier = Modifier.size(52.dp)
                     ) {
                         Icon(Icons.Rounded.Send, contentDescription = "Send", modifier = Modifier.size(22.dp))
@@ -714,8 +971,8 @@ fun JarvisMainScreen(
                             }
                         },
                         shape = CircleShape,
-                        containerColor = if (jarvisState == "LISTENING") Color(0xFF00FFB2) else Color(0xFF00E5FF),
-                        contentColor = Color(0xFF030712),
+                        containerColor = if (jarvisState == "LISTENING") aColor else pColor,
+                        contentColor = Color.Black,
                         modifier = Modifier.size(54.dp)
                     ) {
                         Icon(
@@ -730,7 +987,7 @@ fun JarvisMainScreen(
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "MADE BY YOGESH",
-                color = Color(0xFF00E5FF).copy(alpha = 0.65f),
+                color = pColor.copy(alpha = 0.7f),
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 3.sp
@@ -740,18 +997,24 @@ fun JarvisMainScreen(
 }
 
 @Composable
-fun HudChip(label: String, active: Boolean, onClick: () -> Unit) {
+fun HudChip(
+    label: String,
+    active: Boolean,
+    primaryColor: Color,
+    accentColor: Color,
+    onClick: () -> Unit
+) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
-            .background(if (active) Color(0xFF00FFB2).copy(alpha = 0.22f) else Color(0xFF0A1F38))
-            .border(1.dp, if (active) Color(0xFF00FFB2) else Color(0xFF00E5FF).copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+            .background(if (active) accentColor.copy(alpha = 0.2f) else Color(0xFF0A1224))
+            .border(1.dp, if (active) accentColor else primaryColor.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
         Text(
             text = label,
-            color = if (active) Color(0xFF00FFB2) else Color(0xFF00E5FF),
+            color = if (active) accentColor else primaryColor,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.sp

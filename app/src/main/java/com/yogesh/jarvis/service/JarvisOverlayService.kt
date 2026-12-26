@@ -25,7 +25,10 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.compose.runtime.getValue
@@ -38,6 +41,7 @@ import com.yogesh.jarvis.actions.WhatsAppController
 import com.yogesh.jarvis.ai.BrainResponse
 import com.yogesh.jarvis.ai.CommandRouter
 import com.yogesh.jarvis.ai.GeminiBrain
+import com.yogesh.jarvis.ui.JarvisThemeManager
 import com.yogesh.jarvis.voice.JarvisVoiceManager
 import com.yogesh.jarvis.voice.VoskWakeEngine
 import kotlin.math.abs
@@ -46,8 +50,11 @@ class JarvisOverlayService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
-    private var bubbleView: TextView? = null
+    private var bubbleContainer: FrameLayout? = null
+    private var bubbleAvatarView: ImageView? = null
+    private var bubbleTextView: TextView? = null
     private var bubbleBg: GradientDrawable? = null
+    private var hasCustomAvatar = false
 
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
@@ -73,6 +80,7 @@ class JarvisOverlayService : Service() {
         const val ACTION_BG_COMMAND = "com.yogesh.jarvis.BG_COMMAND"
         const val ACTION_RESUME_WAKE = "com.yogesh.jarvis.RESUME_WAKE"
         const val ACTION_OPEN_MIC = "com.yogesh.jarvis.OPEN_MIC"
+        const val ACTION_REFRESH_THEME = "com.yogesh.jarvis.REFRESH_THEME"
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -108,6 +116,9 @@ class JarvisOverlayService : Service() {
             ACTION_OPEN_MIC -> {
                 vibrateQuick()
                 launchTransparentMiniMic()
+            }
+            ACTION_REFRESH_THEME -> {
+                refreshBubbleAvatarAndTheme()
             }
             ACTION_BG_COMMAND -> {
                 isTakingCommand = false
@@ -341,7 +352,6 @@ class JarvisOverlayService : Service() {
             try { tts?.stop() } catch (_: Exception) {}
             updateBubbleVisual("LISTENING")
 
-            // Give 120ms for hardware AudioRecord release before opening SpeechRecognizer
             mainHandler.postDelayed({
                 if (isDestroyed) return@postDelayed
                 try {
@@ -358,26 +368,69 @@ class JarvisOverlayService : Service() {
         }
     }
 
+    private fun refreshBubbleAvatarAndTheme() {
+        mainHandler.post {
+            val bmp = JarvisThemeManager.loadCustomAvatar(this)
+            hasCustomAvatar = bmp != null
+            if (bmp != null) {
+                bubbleAvatarView?.setImageBitmap(bmp)
+                bubbleAvatarView?.visibility = View.VISIBLE
+            } else {
+                bubbleAvatarView?.setImageDrawable(null)
+                bubbleAvatarView?.visibility = View.GONE
+            }
+            updateBubbleVisual(
+                when {
+                    JarvisHandsService.isAutoScrolling -> "AUTO"
+                    isWakeMode -> "WAKE"
+                    else -> "IDLE"
+                }
+            )
+        }
+    }
+
     private fun showFloatingBubble() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val density = resources.displayMetrics.density
-        val sizePx = (56 * density).toInt()
+        val sizePx = (58 * density).toInt()
+        val padPx = (3 * density).toInt()
+        val theme = JarvisThemeManager.getSelectedTheme(this)
 
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#E6030D1A"))
-            setStroke((3 * density).toInt(), Color.parseColor("#00E5FF"))
+            setColor(Color.parseColor("#E6060914"))
+            setStroke((3 * density).toInt(), Color.parseColor(theme.primaryHex))
         }
         bubbleBg = bg
 
-        val bubble = TextView(this).apply {
-            text = "J"
-            textSize = 18f
-            setTextColor(Color.parseColor("#00E5FF"))
-            gravity = Gravity.CENTER
+        val container = FrameLayout(this).apply {
             background = bg
             elevation = 16f
+            setPadding(padPx, padPx, padPx, padPx)
         }
+
+        val avatarImg = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            visibility = View.GONE
+        }
+
+        val labelView = TextView(this).apply {
+            text = theme.bubbleSymbol
+            textSize = 19f
+            setTextColor(Color.parseColor(theme.primaryHex))
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        container.addView(avatarImg)
+        container.addView(labelView)
 
         val params = WindowManager.LayoutParams(
             sizePx,
@@ -397,7 +450,7 @@ class JarvisOverlayService : Service() {
         var touchY = 0f
         var downTime = 0L
 
-        bubble.setOnTouchListener { _, event ->
+        container.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     initialX = params.x
@@ -410,7 +463,7 @@ class JarvisOverlayService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     params.x = initialX + (event.rawX - touchX).toInt()
                     params.y = initialY + (event.rawY - touchY).toInt()
-                    windowManager?.updateViewLayout(bubble, params)
+                    windowManager?.updateViewLayout(container, params)
                     true
                 }
                 MotionEvent.ACTION_UP -> {
@@ -442,27 +495,40 @@ class JarvisOverlayService : Service() {
             }
         }
 
-        bubbleView = bubble
-        windowManager?.addView(bubble, params)
+        bubbleContainer = container
+        bubbleAvatarView = avatarImg
+        bubbleTextView = labelView
+        windowManager?.addView(container, params)
+        refreshBubbleAvatarAndTheme()
     }
 
     private fun updateBubbleVisual(mode: String) {
         mainHandler.post {
             val density = resources.displayMetrics.density
+            val theme = JarvisThemeManager.getSelectedTheme(this)
             val (hex, label, sizeSp) = when (mode) {
-                "LISTENING" -> Triple("#00FFB2", "●", 20f)
+                "LISTENING" -> Triple(theme.accentHex, "●", 20f)
                 "THINKING" -> Triple("#FFB703", "...", 18f)
                 "SPEAKING" -> Triple("#38BDF8", "♪", 19f)
                 "AUTO" -> Triple("#22C55E", "AUTO", 11f)
                 "DOWNLOAD" -> Triple("#FFB703", "DL", 13f)
-                "WAKE" -> Triple("#A855F7", "J", 19f)
-                else -> Triple("#00E5FF", "J", 19f)
+                "WAKE" -> Triple(theme.primaryHex, theme.bubbleSymbol, 19f)
+                else -> Triple(theme.primaryHex, theme.bubbleSymbol, 19f)
             }
             val color = Color.parseColor(hex)
             bubbleBg?.setStroke((3 * density).toInt(), color)
-            bubbleView?.setTextColor(color)
-            bubbleView?.textSize = sizeSp
-            bubbleView?.text = label
+            bubbleTextView?.setTextColor(color)
+            bubbleTextView?.textSize = sizeSp
+            bubbleTextView?.text = label
+
+            val isStandby = (mode == "IDLE" || mode == "WAKE")
+            if (hasCustomAvatar && isStandby) {
+                bubbleTextView?.visibility = View.GONE
+                bubbleAvatarView?.alpha = 1.0f
+            } else {
+                bubbleTextView?.visibility = View.VISIBLE
+                bubbleAvatarView?.alpha = if (hasCustomAvatar) 0.35f else 1.0f
+            }
         }
     }
 
@@ -519,7 +585,16 @@ class JarvisOverlayService : Service() {
     private fun executeBackgroundAction(res: BrainResponse) {
         val hands = JarvisHandsService.instance
         when (res.action) {
+            "YOUTUBE_SEARCH" -> speakBg(phoneController.searchInYouTube(res.target))
+            "YOUTUBE_COMMENT" -> {
+                if (hands == null) { speakBg("Pehle Hands permission on karo."); return }
+                mainHandler.postDelayed({
+                    hands.postYouTubeComment(res.message) { _, status -> speakBg(status) }
+                }, 350L)
+            }
             "SEARCH_CHROME" -> speakBg(phoneController.searchInChrome(res.target))
+            "STUDY_MODE" -> speakBg(phoneController.startStudyMode(res.target.toIntOrNull() ?: 25))
+            "NIGHT_MODE" -> speakBg(phoneController.startNightMode())
             "SCROLL_NEXT" -> {
                 if (hands == null) { speakBg("Pehle app mein Hands permission on karo."); return }
                 hands.scrollNextReel()
@@ -613,10 +688,10 @@ class JarvisOverlayService : Service() {
             tts?.stop()
             tts?.shutdown()
         } catch (_: Exception) {}
-        bubbleView?.let {
+        bubbleContainer?.let {
             try { windowManager?.removeView(it) } catch (_: Exception) {}
         }
-        bubbleView = null
+        bubbleContainer = null
         super.onDestroy()
     }
 }
