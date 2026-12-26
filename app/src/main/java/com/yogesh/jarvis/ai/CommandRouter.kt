@@ -67,9 +67,38 @@ object CommandRouter {
         return hasVideoOrScrollWord && hasAutoOrFinishIntent
     }
 
+    /**
+     * Detects complex multi-step UI tasks like:
+     * "Instagram open karke search karo Techy Sohit aur unhe follow karke first reel pe comment kar do Link"
+     */
+    private fun isMultiStepAgentTask(q: String): Boolean {
+        if (isAutoReelCommand(q)) return false
+        val hasMultiConnector = q.contains("karke") || q.contains("करके") ||
+            q.contains("ke baad") || q.contains("के बाद") ||
+            q.contains(" and ") || q.contains(" aur ") || q.contains(" और ") ||
+            q.contains(" then ") || q.contains(" phir ") || q.contains(" फिर ")
+
+        val actionSignals = listOf(
+            "follow", "फॉलो", "subscribe", "सब्सक्राइब", "like", "लाइक",
+            "comment", "कमेंट", "search", "सर्च", "open", "ओपन", "khol", "खोल",
+            "share", "शेयर", "first reel", "फर्स्ट रील", "pehli reel", "पहली रील",
+            "instagram", "इंस्टाग्राम", "इंस्टा"
+        )
+        val matchedActions = actionSignals.count { q.contains(it) }
+
+        return (hasMultiConnector && matchedActions >= 2) ||
+            (q.contains("follow") || q.contains("फॉलो") || q.contains("subscribe") || q.contains("सब्सक्राइब")) ||
+            (q.contains("instagram") && (q.contains("search") || q.contains("सर्च") || q.contains("comment") || q.contains("कमेंट")))
+    }
+
     fun tryFastPath(spokenText: String, activeAppPkg: String = ""): BrainResponse? {
         val q = spokenText.lowercase().trim()
         if (q.isBlank()) return null
+
+        // 0. Autonomous Multi-Step Phone Agent Mode (like the viral JARVIS video!)
+        if (isMultiStepAgentTask(q)) {
+            return BrainResponse("AGENT_TASK", message = spokenText.trim())
+        }
 
         // 1. Permanent Memory Commands
         val memSaveTriggers = listOf("yaad rakhna", "yaad rakho", "remember that", "remember ", "याद रखना", "याद रखो")
@@ -104,12 +133,10 @@ object CommandRouter {
             return BrainResponse("NOTIF_REPLY", message = replyMatch.groupValues[1].trim())
         }
 
-        // 4. Smart Auto-Scroll / Reel-End Auto-Scroll (runs BEFORE YouTube search!)
+        // 4. Smart Auto-Scroll / Reel-End Auto-Scroll
         val hasStopWord = q.contains("stop") || q.contains("band") || q.contains("बंद") || q.contains("रोक") || q.contains("rok") || q.contains("ruk")
         if (isAutoReelCommand(q)) {
-            if (hasStopWord) {
-                return BrainResponse("AUTO_SCROLL_STOP", reply = "Smart Auto-Reel band kar diya hai.")
-            }
+            if (hasStopWord) return BrainResponse("AUTO_SCROLL_STOP", reply = "Smart Auto-Reel band kar diya hai.")
             val explicitSecs = Regex("\\d+").find(q)?.value
             val secs = explicitSecs ?: when {
                 q.contains("fast") || q.contains("jaldi") || q.contains("तेज") -> "7"
@@ -122,17 +149,9 @@ object CommandRouter {
                 mentionsYouTube(q) && (q.contains("khol") || q.contains("open") || q.contains("खोल") || q.contains("ओपन")) -> "youtube"
                 else -> ""
             }
-            val replyText = if (explicitSecs != null) {
-                "Auto-Reel ON! Har $secs second mein scroll karunga."
-            } else {
-                "Smart Auto-Reel ON! Reel ya Short puri hote hi apne aap scroll kar dunga."
-            }
-            return BrainResponse(
-                action = "AUTO_SCROLL_START",
-                target = secs,
-                message = appHint,
-                reply = replyText
-            )
+            val replyText = if (explicitSecs != null) "Auto-Reel ON! Har $secs second mein scroll karunga."
+            else "Smart Auto-Reel ON! Reel ya Short puri hote hi apne aap scroll kar dunga."
+            return BrainResponse("AUTO_SCROLL_START", target = secs, message = appHint, reply = replyText)
         }
 
         if (hasStopWord && (q.contains("scroll") || q.contains("स्क्रॉल") || q.contains("reel") || q.contains("रील") || q.contains("short") || q.contains("शॉर्ट"))) {
@@ -160,7 +179,7 @@ object CommandRouter {
             else BrainResponse("OPEN_APP", target = "youtube")
         }
 
-        // 8. Context-Aware Search (YouTube active -> YouTube search; else Chrome)
+        // 8. Context-Aware Search
         val isYouTubeActive = activeAppPkg.lowercase().contains("youtube")
         val hasSearchWord = q.contains("search") || q.contains("सर्च") || q.contains("खोजो")
         val hasPlayWord = q.contains("play ") || q.contains("chalao") || q.contains("चलाओ") || q.contains("lagao") || q.contains("लगाओ")
