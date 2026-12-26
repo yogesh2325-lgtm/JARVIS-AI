@@ -1,0 +1,142 @@
+package com.yogesh.jarvis.actions
+
+import android.content.Context
+import android.content.Intent
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
+import android.os.BatteryManager
+import android.provider.AlarmClock
+import android.provider.MediaStore
+import android.provider.Settings
+
+class PhoneController(private val context: Context) {
+
+    fun setFlashlight(turnOn: Boolean): String {
+        return try {
+            val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val cameraId = cameraManager.cameraIdList.firstOrNull { id ->
+                cameraManager.getCameraCharacteristics(id)
+                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return "Is phone mein flashlight nahi mili."
+            cameraManager.setTorchMode(cameraId, turnOn)
+            if (turnOn) "Flashlight on kar di hai." else "Flashlight band kar di hai."
+        } catch (e: Exception) {
+            "Flashlight control nahi ho payi: ${e.localizedMessage}"
+        }
+    }
+
+    fun adjustVolume(direction: String): String {
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        return when (direction) {
+            "UP" -> {
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0)
+                "Volume badha diya hai."
+            }
+            "DOWN" -> {
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0)
+                "Volume kam kar diya hai."
+            }
+            "MUTE" -> {
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI)
+                "Phone mute kar diya hai."
+            }
+            else -> "Volume adjust kar diya hai."
+        }
+    }
+
+    fun getBatteryInfo(): String {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val charging = bm.isCharging
+        val status = if (charging) "aur phone charge ho raha hai" else "aur charger connected nahi hai"
+        return "Abhi battery $level percent hai, $status."
+    }
+
+    fun openCamera(): String {
+        return try {
+            val intent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            "Camera khol raha hoon."
+        } catch (e: Exception) {
+            "Camera nahi khul paya."
+        }
+    }
+
+    fun openSettings(type: String): String {
+        val intent = when (type) {
+            "WIFI" -> Intent(Settings.Panel.ACTION_WIFI)
+            "BLUETOOTH" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+            else -> Intent(Settings.ACTION_SETTINGS)
+        }.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+
+        return try {
+            context.startActivity(intent)
+            when (type) {
+                "WIFI" -> "Wi-Fi panel khol diya hai."
+                "BLUETOOTH" -> "Bluetooth settings khol di hai."
+                else -> "Phone settings khol di hai."
+            }
+        } catch (e: Exception) {
+            "Settings nahi khul payi."
+        }
+    }
+
+    fun setTimer(minutes: Int): String {
+        return try {
+            val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                putExtra(AlarmClock.EXTRA_LENGTH, minutes * 60)
+                putExtra(AlarmClock.EXTRA_MESSAGE, "JARVIS Timer")
+                putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            "$minutes minute ka timer set kar raha hoon."
+        } catch (e: Exception) {
+            "Timer app nahi mila."
+        }
+    }
+
+    fun openAlarmApp(): String {
+        return try {
+            val intent = Intent(AlarmClock.ACTION_SHOW_ALARMS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            "Alarm khol raha hoon."
+        } catch (e: Exception) {
+            "Alarm app nahi khul paya."
+        }
+    }
+
+    fun openAppByName(appName: String): String {
+        val pm = context.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val apps = pm.queryIntentActivities(mainIntent, 0)
+        val target = appName.lowercase().trim()
+
+        val match = apps.firstOrNull { info ->
+            val label = info.loadLabel(pm).toString().lowercase()
+            label.contains(target) || target.contains(label)
+        }
+
+        return if (match != null) {
+            val launchIntent = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
+            if (launchIntent != null) {
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(launchIntent)
+                "${match.loadLabel(pm)} khol raha hoon."
+            } else {
+                "$appName open nahi ho paya."
+            }
+        } else {
+            "Phone mein $appName app nahi mila."
+        }
+    }
+}
