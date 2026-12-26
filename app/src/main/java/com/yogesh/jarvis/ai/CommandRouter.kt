@@ -14,16 +14,11 @@ object CommandRouter {
         "please", "plz", "mere", "liye", "मेरे", "लिए"
     )
 
-    private fun mentionsYouTube(q: String): Boolean {
-        return q.contains("youtube") || q.contains("you tube") ||
-            q.contains("यूट्यूब") || q.contains("युटुब") ||
-            q.contains("यूटुब") || q.contains("यू ट्यूब")
-    }
+    private fun mentionsYouTube(q: String): Boolean =
+        q.contains("youtube") || q.contains("you tube") || q.contains("यूट्यूब") || q.contains("युटुब") || q.contains("यूटुब") || q.contains("यू ट्यूब")
 
-    private fun mentionsChromeOrGoogle(q: String): Boolean {
-        return q.contains("chrome") || q.contains("क्रोम") ||
-            q.contains("google") || q.contains("गूगल")
-    }
+    private fun mentionsChromeOrGoogle(q: String): Boolean =
+        q.contains("chrome") || q.contains("क्रोम") || q.contains("google") || q.contains("गूगल")
 
     private fun cleanSearchQuery(spokenText: String): String? {
         val words = spokenText.trim().split(Regex("\\s+")).filter { w ->
@@ -33,7 +28,31 @@ object CommandRouter {
         return words.joinToString(" ").trim().ifBlank { null }
     }
 
+    private fun extractCallTarget(spokenText: String): String? {
+        val q = spokenText.lowercase().trim()
+        val hasMsgWord = q.contains("msg") || q.contains("message") || q.contains("मैसेज") || q.contains("whatsapp") || q.contains("व्हाट्सएप")
+        if (hasMsgWord) return null
+
+        val hasCallIntent = Regex("""(?i)\b(call|dial)\b""").containsMatchIn(q) ||
+            q.contains("phone karo") || q.contains("phone kar") || q.contains("phone lagao") ||
+            q.contains("फोन करो") || q.contains("फोन लगाओ") || q.contains("फोन कर") ||
+            q.contains("कॉल करो") || q.contains("कॉल लगाओ") || q.contains("कॉल कर")
+        if (!hasCallIntent) return null
+
+        val cleaned = spokenText
+            .replace(Regex("""(?i)\b(hey|ok|hi|jarvis|jarvish|jarvi|karvi|please|plz|ko|par|pe|karo|kar|do|kardo|lagao|laga|phone|call|dial|milao)\b"""), " ")
+            .replace(Regex("""(जार्विस|जारविश|को|पर|पे|फोन|कॉल|करो|कर|दो|करदो|लगाओ|लगा|मिलाओ)"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        return if (cleaned.length in 2..36) cleaned else null
+    }
+
     private fun extractWhatsAppFastPath(spokenText: String): BrainResponse? {
+        val q = spokenText.lowercase()
+        // Never treat call commands as WhatsApp messages
+        if (Regex("""(?i)\b(call|dial)\b""").containsMatchIn(q) || q.contains("कॉल") || q.contains("फोन करो") || q.contains("फोन लगाओ")) {
+            return null
+        }
         val regex = Regex(
             """(?i)^(?:(?:hey|ok|hi)\s+)?(?:jarvis|jarvish|jarvi|जार्विस|जारविश)?\s*(?:(?:whatsapp|whatapp|व्हाट्सएप|व्हाट्सऐप)\s*(?:par|pe|mein|me|पर|पे|में)?\s*)?(.+?)\s+(?:ko|को)\s+(?:(?:whatsapp|whatapp|व्हाट्सएप|व्हाट्सऐप)\s+)?(?:msg|message|मैसेज)\s+(?:karo|kar\s+do|kardo|bhejo|send\s+karo|करो|कर\s+दो|भेजो)\s+(.+)$"""
         )
@@ -51,33 +70,20 @@ object CommandRouter {
 
     private fun isAutoReelCommand(q: String): Boolean {
         val hasVideoOrScrollWord = q.contains("reel") || q.contains("short") || q.contains("scroll") ||
-            q.contains("रील") || q.contains("शॉर्ट") || q.contains("स्क्रॉल") ||
-            q.contains("वीडियो") || q.contains("video")
-
-        val hasAutoOrFinishIntent = q.contains("auto") || q.contains("ऑटो") ||
-            q.contains("apne aap") || q.contains("अपने आप") ||
-            q.contains("khud") || q.contains("खुद") ||
-            q.contains("puri ho") || q.contains("pura ho") ||
-            q.contains("पूरी हो") || q.contains("पूरा हो") ||
-            q.contains("khatam") || q.contains("खत्म") ||
-            q.contains("finish") || q.contains("complete") ||
-            q.contains("scroll chalu") || q.contains("स्क्रॉल चालू") ||
-            q.contains("reel chalu") || q.contains("रील चालू")
-
+            q.contains("रील") || q.contains("शॉर्ट") || q.contains("स्क्रॉल") || q.contains("वीडियो") || q.contains("video")
+        val hasAutoOrFinishIntent = q.contains("auto") || q.contains("ऑटो") || q.contains("apne aap") ||
+            q.contains("अपने आप") || q.contains("khud") || q.contains("खुद") || q.contains("puri ho") ||
+            q.contains("pura ho") || q.contains("पूरी हो") || q.contains("पूरा हो") || q.contains("khatam") ||
+            q.contains("खत्म") || q.contains("finish") || q.contains("complete") ||
+            q.contains("scroll chalu") || q.contains("स्क्रॉल चालू") || q.contains("reel chalu") || q.contains("रील चालू")
         return hasVideoOrScrollWord && hasAutoOrFinishIntent
     }
 
-    /**
-     * Detects complex multi-step UI tasks like:
-     * "Instagram open karke search karo Techy Sohit aur unhe follow karke first reel pe comment kar do Link"
-     */
     private fun isMultiStepAgentTask(q: String): Boolean {
         if (isAutoReelCommand(q)) return false
-        val hasMultiConnector = q.contains("karke") || q.contains("करके") ||
-            q.contains("ke baad") || q.contains("के बाद") ||
-            q.contains(" and ") || q.contains(" aur ") || q.contains(" और ") ||
+        val hasMultiConnector = q.contains("karke") || q.contains("करके") || q.contains("ke baad") ||
+            q.contains("के बाद") || q.contains(" and ") || q.contains(" aur ") || q.contains(" और ") ||
             q.contains(" then ") || q.contains(" phir ") || q.contains(" फिर ")
-
         val actionSignals = listOf(
             "follow", "फॉलो", "subscribe", "सब्सक्राइब", "like", "लाइक",
             "comment", "कमेंट", "search", "सर्च", "open", "ओपन", "khol", "खोल",
@@ -85,9 +91,8 @@ object CommandRouter {
             "instagram", "इंस्टाग्राम", "इंस्टा"
         )
         val matchedActions = actionSignals.count { q.contains(it) }
-
         return (hasMultiConnector && matchedActions >= 2) ||
-            (q.contains("follow") || q.contains("फॉलो") || q.contains("subscribe") || q.contains("सब्सक्राइब")) ||
+            q.contains("follow") || q.contains("फॉलो") || q.contains("subscribe") || q.contains("सब्सक्राइब") ||
             (q.contains("instagram") && (q.contains("search") || q.contains("सर्च") || q.contains("comment") || q.contains("कमेंट")))
     }
 
@@ -95,12 +100,13 @@ object CommandRouter {
         val q = spokenText.lowercase().trim()
         if (q.isBlank()) return null
 
-        // 0. Autonomous Multi-Step Phone Agent Mode (like the viral JARVIS video!)
-        if (isMultiStepAgentTask(q)) {
-            return BrainResponse("AGENT_TASK", message = spokenText.trim())
+        // 0. Strict Phone Call Routing (MUST run before WhatsApp & Agent!)
+        val callTarget = extractCallTarget(spokenText)
+        if (callTarget != null) {
+            return BrainResponse("CALL_PHONE", target = callTarget)
         }
 
-        // 1. Permanent Memory Commands
+        // 1. Permanent Memory
         val memSaveTriggers = listOf("yaad rakhna", "yaad rakho", "remember that", "remember ", "याद रखना", "याद रखो")
         for (t in memSaveTriggers) {
             val idx = q.indexOf(t)
@@ -119,11 +125,9 @@ object CommandRouter {
         // 2. Live Screen Reader
         if (q.contains("screen padho") || q.contains("screen read") || q.contains("screen par kya") ||
             q.contains("स्क्रीन पढ़ो") || q.contains("स्क्रीन पर क्या") || q.contains("ise samjhao") || q.contains("इसे समझाओ")
-        ) {
-            return BrainResponse("READ_SCREEN", message = spokenText)
-        }
+        ) return BrainResponse("READ_SCREEN", message = spokenText)
 
-        // 3. Notification Voice Reply & Read Last Message
+        // 3. Notification Voice Reply & Last Message
         if (q.contains("last message") || q.contains("message padho") || q.contains("लास्ट मैसेज") || q.contains("मैसेज पढ़ो")) {
             return BrainResponse("NOTIF_READ_LAST")
         }
@@ -133,7 +137,7 @@ object CommandRouter {
             return BrainResponse("NOTIF_REPLY", message = replyMatch.groupValues[1].trim())
         }
 
-        // 4. Smart Auto-Scroll / Reel-End Auto-Scroll
+        // 4. Smart Auto-Reel / Auto-Scroll
         val hasStopWord = q.contains("stop") || q.contains("band") || q.contains("बंद") || q.contains("रोक") || q.contains("rok") || q.contains("ruk")
         if (isAutoReelCommand(q)) {
             if (hasStopWord) return BrainResponse("AUTO_SCROLL_STOP", reply = "Smart Auto-Reel band kar diya hai.")
@@ -153,16 +157,20 @@ object CommandRouter {
             else "Smart Auto-Reel ON! Reel ya Short puri hote hi apne aap scroll kar dunga."
             return BrainResponse("AUTO_SCROLL_START", target = secs, message = appHint, reply = replyText)
         }
-
         if (hasStopWord && (q.contains("scroll") || q.contains("स्क्रॉल") || q.contains("reel") || q.contains("रील") || q.contains("short") || q.contains("शॉर्ट"))) {
             return BrainResponse("AUTO_SCROLL_STOP", reply = "Auto scroll band kar diya hai.")
         }
 
-        // 5. Instant WhatsApp Message Fast-Path
+        // 5. WhatsApp Fast-Path
         val waFast = extractWhatsAppFastPath(spokenText)
         if (waFast != null) return waFast
 
-        // 6. YouTube Voice Comment
+        // 6. Vision-Powered Multi-Step Autonomous Agent
+        if (isMultiStepAgentTask(q)) {
+            return BrainResponse("AGENT_TASK", message = spokenText.trim())
+        }
+
+        // 7. YouTube Voice Comment
         if (q.contains("comment karo") || q.contains("comment kar") || q.contains("comment likho") ||
             q.contains("कमेंट करो") || q.contains("कमेंट लिखो") || q.contains("comment post")
         ) {
@@ -172,14 +180,14 @@ object CommandRouter {
             if (commentText.isNotBlank()) return BrainResponse("YOUTUBE_COMMENT", message = commentText)
         }
 
-        // 7. Explicit YouTube Search
+        // 8. Explicit YouTube Search
         if (mentionsYouTube(q)) {
             val ytQuery = cleanSearchQuery(spokenText)
             return if (ytQuery != null) BrainResponse("YOUTUBE_SEARCH", target = ytQuery)
             else BrainResponse("OPEN_APP", target = "youtube")
         }
 
-        // 8. Context-Aware Search
+        // 9. Context-Aware Search (YouTube active -> YouTube; else Chrome)
         val isYouTubeActive = activeAppPkg.lowercase().contains("youtube")
         val hasSearchWord = q.contains("search") || q.contains("सर्च") || q.contains("खोजो")
         val hasPlayWord = q.contains("play ") || q.contains("chalao") || q.contains("चलाओ") || q.contains("lagao") || q.contains("लगाओ")
@@ -194,16 +202,14 @@ object CommandRouter {
             if (chromeQuery != null) return BrainResponse("SEARCH_CHROME", target = chromeQuery)
         }
 
-        // 9. Smart Routines
+        // 10. Smart Routines & Hardware Controls
         if (q.contains("study mode") || q.contains("पढ़ाई मोड") || q.contains("padhai mode")) {
-            val mins = Regex("\\d+").find(q)?.value ?: "25"
-            return BrainResponse("STUDY_MODE", target = mins)
+            return BrainResponse("STUDY_MODE", target = Regex("\\d+").find(q)?.value ?: "25")
         }
         if (q.contains("night mode") || q.contains("नाइट मोड") || q.contains("good night jarvis")) {
             return BrainResponse("NIGHT_MODE")
         }
 
-        // 10. Single Reel + Hardware Controls
         if (q.contains("next reel") || q.contains("agla reel") || q.contains("अगला रील") ||
             q.contains("अगला वीडियो") || q.contains("next video") || q.contains("next short") ||
             q.contains("अगला शॉर्ट") || q == "scroll" || q == "स्क्रॉल" || q.contains("scroll karo") || q.contains("स्क्रॉल करो")
@@ -217,7 +223,6 @@ object CommandRouter {
             val off = q.contains("off") || q.contains("band") || q.contains("ऑफ") || q.contains("बंद")
             return BrainResponse(if (off) "FLASHLIGHT_OFF" else "FLASHLIGHT_ON")
         }
-
         if (q.contains("battery") || q.contains("बैटरी")) return BrainResponse("BATTERY")
         if (q == "back" || q == "back jao" || q == "बैक" || q == "बैक जाओ" || q == "वापस जाओ") return BrainResponse("NAV_BACK")
         if (q == "home" || q == "home jao" || q == "होम" || q == "होम स्क्रीन") return BrainResponse("NAV_HOME")

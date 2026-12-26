@@ -82,8 +82,18 @@ object AgentScreenHelper {
     }
 
     fun tapBounds(service: AccessibilityService, rect: Rect) {
-        val x = rect.centerX().toFloat().coerceAtLeast(2f)
-        val y = rect.centerY().toFloat().coerceAtLeast(2f)
+        val dm = service.resources.displayMetrics
+        val x = rect.centerX().toFloat().coerceIn(2f, (dm.widthPixels - 2).toFloat())
+        val y = rect.centerY().toFloat().coerceIn(2f, (dm.heightPixels - 2).toFloat())
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 85L)
+        service.dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
+    fun tapPercent(service: AccessibilityService, xPercent: Float, yPercent: Float) {
+        val dm = service.resources.displayMetrics
+        val x = (dm.widthPixels * xPercent.coerceIn(0.02f, 0.98f)).coerceIn(2f, (dm.widthPixels - 2).toFloat())
+        val y = (dm.heightPixels * yPercent.coerceIn(0.02f, 0.98f)).coerceIn(2f, (dm.heightPixels - 2).toFloat())
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 85L)
         service.dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)

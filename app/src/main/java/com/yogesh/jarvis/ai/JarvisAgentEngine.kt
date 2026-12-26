@@ -2,6 +2,7 @@ package com.yogesh.jarvis.ai
 
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -11,8 +12,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 data class AgentStepDecision(
-    val action: String,          // OPEN_APP, CLICK_NODE, TYPE_NODE, SCROLL_DOWN, SCROLL_UP, BACK, WAIT, DONE
+    val action: String,          // OPEN_APP, CLICK_NODE, CLICK_XY, TYPE_NODE, SCROLL_DOWN, SCROLL_UP, BACK, WAIT, DONE
     val nodeId: Int = -1,
+    val xPercent: Float = -1f,
+    val yPercent: Float = -1f,
     val text: String = "",
     val appName: String = "",
     val pressEnter: Boolean = true,
@@ -32,6 +35,7 @@ class JarvisAgentEngine {
         currentAppPkg: String,
         screenElementsMap: String,
         pastSteps: List<String>,
+        screenshotJpeg: ByteArray? = null,
         onResult: (AgentStepDecision) -> Unit
     ) {
         Thread {
@@ -43,17 +47,20 @@ class JarvisAgentEngine {
             }
 
             val systemPrompt = """
-                You are JARVIS Autonomous Phone Agent on Android. Your job is to complete the user's multi-step goal by controlling the phone UI one step at a time.
-                You will be given:
-                1) GOAL (user's instruction, often in Hinglish/Hindi)
+                You are JARVIS Vision-Powered Autonomous Phone Agent on Android.
+                You receive:
+                1) GOAL (user instruction in Hinglish/Hindi/English)
                 2) CURRENT_APP package name
-                3) SCREEN_ELEMENTS: numbered list of currently visible clickable/editable/text elements on screen like [0] CLICK "Search" or [3] INPUT "Add a comment..."
-                4) PAST_STEPS: actions already executed
+                3) SCREEN_ELEMENTS: numbered list of visible UI nodes [id] KIND "label" @(x,y)
+                4) Live SCREENSHOT image (when available) so you can SEE unlabeled icons, reel thumbnails, heart/comment/share buttons!
+                5) PAST_STEPS already executed
 
-                Return ONLY valid JSON in this exact format:
+                Return ONLY valid JSON:
                 {
-                  "action": "OPEN_APP|CLICK_NODE|TYPE_NODE|SCROLL_DOWN|SCROLL_UP|BACK|WAIT|DONE",
+                  "action": "OPEN_APP|CLICK_NODE|CLICK_XY|TYPE_NODE|SCROLL_DOWN|SCROLL_UP|BACK|WAIT|DONE",
                   "nodeId": -1,
+                  "xPercent": 0.5,
+                  "yPercent": 0.5,
                   "text": "",
                   "appName": "",
                   "pressEnter": true,
@@ -63,19 +70,20 @@ class JarvisAgentEngine {
                 }
 
                 Rules:
-                - Break the GOAL into 3-5 short clear English/Hinglish checklist items and keep the SAME checklist across steps, incrementing completedCount as steps finish.
-                - If the target app (e.g. Instagram, YouTube, WhatsApp, Chrome) is not open yet, use action="OPEN_APP" with appName="instagram" (or exact English app name).
-                - To tap a button/icon/profile/reel, pick its exact integer nodeId from SCREEN_ELEMENTS and use action="CLICK_NODE".
-                - To type into a search bar or comment box, pick the INPUT nodeId and use action="TYPE_NODE" with text="..." and pressEnter=true for search bars (false if a separate Post/Send button must be clicked next).
-                - On Instagram:
-                  * First tap Search icon (magnifying glass / "Search and explore"), then tap/type in the Search input box, then tap the matching account row, then tap "Follow" (if not already "Following"), then tap the Reels tab or first reel/post, then tap Comment icon, then TYPE_NODE in "Add a comment...", then tap "Post" button!
-                - Never repeat the exact same failed CLICK_NODE twice in a row; if stuck, try SCROLL_DOWN or a nearby nodeId.
-                - When the entire goal is finished, return action="DONE" with completedCount equal to checklist size.
+                - IGNORE the dark floating JARVIS checklist overlay box at the bottom and the small floating JARVIS bubble on the side — NEVER tap them!
+                - Keep 3-5 short checklist items consistent across steps and increment completedCount as steps finish.
+                - If target app is not open yet, use action="OPEN_APP" with appName="instagram" (or exact English app name).
+                - Prefer CLICK_NODE when the exact button/profile/item appears in SCREEN_ELEMENTS.
+                - Use CLICK_XY (xPercent from 0.0=left to 1.0=right, yPercent from 0.0=top to 1.0=bottom) when tapping visual icons, reel thumbnails, or buttons visible in the screenshot that do NOT have a clear node in SCREEN_ELEMENTS.
+                - For search/comment inputs, use TYPE_NODE with nodeId, text, and pressEnter=true for search bars (false when a separate Post/Send button must be clicked next).
+                - Never repeat the exact same failed action twice in a row; if stuck, try CLICK_XY on the visual icon or SCROLL_DOWN.
+                - Return action="DONE" once the goal is completed.
             """.trimIndent()
 
             val userContent = buildString {
                 appendLine("GOAL: $goal")
                 appendLine("CURRENT_APP: $currentAppPkg")
+                appendLine("VISION_SCREENSHOT: ${if (screenshotJpeg != null) "ATTACHED" else "NOT_ATTACHED"}")
                 appendLine("PAST_STEPS:")
                 if (pastSteps.isEmpty()) appendLine("- None yet")
                 else pastSteps.takeLast(10).forEach { appendLine("- $it") }
@@ -89,16 +97,40 @@ class JarvisAgentEngine {
                 "gemini-2.0-flash"
             ).filter { it.isNotBlank() }.distinct()
 
+            val base64Shot = screenshotJpeg?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
+            val safetySettings = JSONArray().apply {
+                listOf(
+                    "HARM_CATEGORY_HARASSMENT",
+                    "HARM_CATEGORY_HATE_SPEECH",
+                    "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+                    "HARM_CATEGORY_DANGEROUS_CONTENT"
+                ).forEach { cat ->
+                    put(JSONObject().apply { put("category", cat); put("threshold", "BLOCK_NONE") })
+                }
+            }
+
             var lastErr = "Network error"
             for (model in models) {
                 try {
-                    val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}"
+                    val endpoint = "[https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$](https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$){apiKey.trim()}"
                     val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                        connectTimeout = 15000
-                        readTimeout = 25000
+                        connectTimeout = 18000
+                        readTimeout = 30000
                         doOutput = true
+                    }
+
+                    val userParts = JSONArray().apply {
+                        put(JSONObject().put("text", userContent))
+                        if (base64Shot != null) {
+                            put(JSONObject().apply {
+                                put("inlineData", JSONObject().apply {
+                                    put("mimeType", "image/jpeg")
+                                    put("data", base64Shot)
+                                })
+                            })
+                        }
                     }
 
                     val body = JSONObject().apply {
@@ -107,8 +139,9 @@ class JarvisAgentEngine {
                         })
                         put("contents", JSONArray().put(JSONObject().apply {
                             put("role", "user")
-                            put("parts", JSONArray().put(JSONObject().put("text", userContent)))
+                            put("parts", userParts)
                         }))
+                        put("safetySettings", safetySettings)
                         put("generationConfig", JSONObject().apply {
                             put("temperature", 0.2)
                             put("responseMimeType", "application/json")
@@ -145,6 +178,8 @@ class JarvisAgentEngine {
                         val decision = AgentStepDecision(
                             action = parsed.optString("action", "DONE").uppercase(),
                             nodeId = parsed.optInt("nodeId", -1),
+                            xPercent = parsed.optDouble("xPercent", -1.0).toFloat(),
+                            yPercent = parsed.optDouble("yPercent", -1.0).toFloat(),
                             text = parsed.optString("text", ""),
                             appName = parsed.optString("appName", ""),
                             pressEnter = parsed.optBoolean("pressEnter", true),

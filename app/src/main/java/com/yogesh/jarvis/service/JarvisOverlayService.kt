@@ -29,6 +29,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.compose.runtime.getValue
@@ -39,9 +40,11 @@ import com.yogesh.jarvis.MainActivity
 import com.yogesh.jarvis.actions.PendingWhatsAppAction
 import com.yogesh.jarvis.actions.PhoneController
 import com.yogesh.jarvis.actions.WhatsAppController
+import com.yogesh.jarvis.ai.AgentStepDecision
 import com.yogesh.jarvis.ai.BrainResponse
 import com.yogesh.jarvis.ai.CommandRouter
 import com.yogesh.jarvis.ai.GeminiBrain
+import com.yogesh.jarvis.ai.JarvisAgentEngine
 import com.yogesh.jarvis.ai.JarvisMemoryManager
 import com.yogesh.jarvis.ui.JarvisThemeManager
 import com.yogesh.jarvis.voice.JarvisSoundFx
@@ -65,9 +68,19 @@ class JarvisOverlayService : Service() {
     private lateinit var phoneController: PhoneController
     private lateinit var whatsAppController: WhatsAppController
     private lateinit var geminiBrain: GeminiBrain
+    private lateinit var agentEngine: JarvisAgentEngine
     private lateinit var voskWakeEngine: VoskWakeEngine
     private lateinit var audioManager: AudioManager
     private var focusRequest: AudioFocusRequest? = null
+
+    private var agentOverlayView: LinearLayout? = null
+    private var agentTitleText: TextView? = null
+    private var agentChecklistText: TextView? = null
+    private var isAgentRunning = false
+    private var agentStepIndex = 0
+    private var consecutiveMisses = 0
+    private var agentGoal = ""
+    private val agentPastSteps = mutableListOf<String>()
 
     private var isTakingCommand = false
     private var isDestroyed = false
@@ -85,6 +98,7 @@ class JarvisOverlayService : Service() {
         const val ACTION_OPEN_MIC = "com.yogesh.jarvis.OPEN_MIC"
         const val ACTION_REFRESH_THEME = "com.yogesh.jarvis.REFRESH_THEME"
         const val ACTION_SPEAK_NOTIF = "com.yogesh.jarvis.SPEAK_NOTIF"
+        const val ACTION_START_AGENT = "com.yogesh.jarvis.START_AGENT"
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -96,6 +110,7 @@ class JarvisOverlayService : Service() {
         phoneController = PhoneController(this)
         whatsAppController = WhatsAppController(this)
         geminiBrain = GeminiBrain()
+        agentEngine = JarvisAgentEngine()
         voskWakeEngine = VoskWakeEngine(this)
         audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
 
@@ -116,9 +131,13 @@ class JarvisOverlayService : Service() {
             ACTION_SET_WAKE -> setWakeModeEnabled(intent.getBooleanExtra("ENABLE", false))
             ACTION_OPEN_MIC -> { vibrateQuick(); JarvisSoundFx.playWakeChirp(this); launchTransparentMiniMic() }
             ACTION_REFRESH_THEME -> refreshBubbleAvatarAndTheme()
+            ACTION_START_AGENT -> {
+                val goal = intent.getStringExtra("AGENT_GOAL")?.trim() ?: ""
+                if (goal.isNotBlank()) startAutonomousAgent(goal)
+            }
             ACTION_SPEAK_NOTIF -> {
                 val notifText = intent.getStringExtra("NOTIF_TEXT")?.trim() ?: ""
-                if (notifText.isNotBlank() && !isTakingCommand) speakBg(notifText)
+                if (notifText.isNotBlank() && !isTakingCommand && !isAgentRunning) speakBg(notifText)
             }
             ACTION_BG_COMMAND -> {
                 isTakingCommand = false
@@ -149,7 +168,7 @@ class JarvisOverlayService : Service() {
         abandonMediaDuck()
         if (JarvisHandsService.isAutoScrolling) updateBubbleVisual("AUTO")
         else updateBubbleVisual(if (isWakeMode) "WAKE" else "IDLE")
-        if (isWakeMode && !isTakingCommand && !isDestroyed) {
+        if (isWakeMode && !isTakingCommand && !isAgentRunning && !isDestroyed) {
             mainHandler.postDelayed({ startOfflineWakeListener() }, 350L)
         }
     }
@@ -217,7 +236,7 @@ class JarvisOverlayService : Service() {
     }
 
     private fun startOfflineWakeListener() {
-        if (isDestroyed || !isWakeMode || isTakingCommand) return
+        if (isDestroyed || !isWakeMode || isTakingCommand || isAgentRunning) return
         voskWakeEngine.start(
             onStatus = { status ->
                 wakeStatus = status
@@ -225,7 +244,7 @@ class JarvisOverlayService : Service() {
                 else if (status.contains("ACTIVE")) updateBubbleVisual(if (JarvisHandsService.isAutoScrolling) "AUTO" else "WAKE")
             },
             onWakeDetected = {
-                if (!isDestroyed && isWakeMode && !isTakingCommand) {
+                if (!isDestroyed && isWakeMode && !isTakingCommand && !isAgentRunning) {
                     vibrateQuick()
                     JarvisSoundFx.playWakeChirp(this)
                     launchTransparentMiniMic()
@@ -458,6 +477,30 @@ class JarvisOverlayService : Service() {
         }
     }
 
+    private fun handleCallBackground(rawTarget: String) {
+        val target = rawTarget.trim()
+        val onlyDigits = target.replace(Regex("[^0-9+]"), "")
+        if (onlyDigits.length >= 7) {
+            speakBg(phoneController.callPhoneNumber(onlyDigits, target))
+            return
+        }
+        if (!whatsAppController.hasContactsPermission()) {
+            resetToStandby()
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra("BG_CALL_TARGET", target)
+            })
+            return
+        }
+        val matches = whatsAppController.findContacts(target)
+        val best = matches.firstOrNull()
+        if (best != null) {
+            speakBg(phoneController.callPhoneNumber(best.phone, best.name))
+        } else {
+            speakBg("Contacts mein $target ka number nahi mila.")
+        }
+    }
+
     private fun executeBackgroundAction(res: BrainResponse) {
         val hands = JarvisHandsService.instance
         val prefs = getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE)
@@ -466,6 +509,8 @@ class JarvisOverlayService : Service() {
         val autoSendWa = prefs.getBoolean("auto_send_wa", true)
 
         when (res.action) {
+            "CALL_PHONE" -> handleCallBackground(res.target)
+            "AGENT_TASK" -> startAutonomousAgent(res.message)
             "MEMORY_SAVE" -> {
                 JarvisMemoryManager.addMemory(this, res.message)
                 JarvisSoundFx.playSuccessChime(this)
@@ -512,10 +557,10 @@ class JarvisOverlayService : Service() {
             "SCROLL_PREV" -> { if (hands == null) speakBg("Hands permission ON karo.") else { hands.scrollPrevReel(); resetToStandby() } }
             "AUTO_SCROLL_START" -> {
                 if (hands == null) { speakBg("Hands permission ON karo."); return }
-                val secs = res.target.toIntOrNull() ?: 10
+                val secs = res.target.toIntOrNull() ?: 15
                 val delay = if (res.message.isNotBlank()) { phoneController.openAppByName(res.message); 3500L } else 1800L
                 hands.startAutoScroll(secs, delay)
-                speakBg(res.reply.ifBlank { "Auto reel chalu ho gaya." })
+                speakBg(res.reply.ifBlank { "Smart Auto-Reel chalu ho gaya." })
             }
             "AUTO_SCROLL_STOP" -> { hands?.stopAutoScroll(); speakBg(res.reply.ifBlank { "Auto reel band kar diya." }) }
             "TAP_TEXT" -> {
@@ -588,7 +633,6 @@ class JarvisOverlayService : Service() {
         if (matches.isNotEmpty()) {
             val best = matches.first()
             if (autoSendWa) {
-                // Direct open WhatsApp without ANY confirmation popup + Auto-click Send!
                 val action = PendingWhatsAppAction(best.name, best.phone, msgText)
                 whatsAppController.openWhatsAppChat(action)
                 if (hands != null) {
@@ -629,7 +673,240 @@ class JarvisOverlayService : Service() {
         }
     }
 
+    // ==================== PHASE 12: VISION-POWERED AUTONOMOUS AGENT ====================
+    private fun showOrUpdateAgentChecklist(status: String, checklist: List<String>, completedCount: Int) {
+        mainHandler.post {
+            val density = resources.displayMetrics.density
+            if (agentOverlayView == null) {
+                val bg = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 18 * density
+                    setColor(Color.parseColor("#EB090B12"))
+                    setStroke((1.5f * density).toInt(), Color.parseColor("#A855F7"))
+                }
+                val box = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = bg
+                    setPadding((14 * density).toInt(), (10 * density).toInt(), (14 * density).toInt(), (10 * density).toInt())
+                    elevation = 20f
+                }
+
+                val headerRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val title = TextView(this).apply {
+                    text = "⚡ J.A.R.V.I.S VISION AGENT..."
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#38BDF8"))
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val stopBtn = TextView(this).apply {
+                    text = " STOP "
+                    textSize = 11f
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.parseColor("#DC2626"))
+                    setPadding((8 * density).toInt(), (3 * density).toInt(), (8 * density).toInt(), (3 * density).toInt())
+                    setOnClickListener { stopAutonomousAgent("Agent ruk gaya.") }
+                }
+                headerRow.addView(title)
+                headerRow.addView(stopBtn)
+
+                val body = TextView(this).apply {
+                    text = "☐ Planning steps..."
+                    textSize = 12.5f
+                    setTextColor(Color.WHITE)
+                    setPadding(0, (6 * density).toInt(), 0, 0)
+                }
+
+                box.addView(headerRow)
+                box.addView(body)
+
+                val params = WindowManager.LayoutParams(
+                    (resources.displayMetrics.widthPixels * 0.88f).toInt(),
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                    y = (56 * density).toInt()
+                }
+
+                agentOverlayView = box
+                agentTitleText = title
+                agentChecklistText = body
+                try { windowManager?.addView(box, params) } catch (_: Exception) {}
+            }
+
+            agentTitleText?.text = "⚡ $status"
+            if (checklist.isNotEmpty()) {
+                val formatted = checklist.mapIndexed { idx, item ->
+                    val mark = if (idx < completedCount) "☑" else "☐"
+                    "$mark $item"
+                }.joinToString("\n")
+                agentChecklistText?.text = formatted
+            }
+        }
+    }
+
+    private fun hideAgentChecklist() {
+        mainHandler.post {
+            agentOverlayView?.let { try { windowManager?.removeView(it) } catch (_: Exception) {} }
+            agentOverlayView = null; agentTitleText = null; agentChecklistText = null
+        }
+    }
+
+    private fun stopAutonomousAgent(speakMsg: String = "") {
+        isAgentRunning = false
+        hideAgentChecklist()
+        if (speakMsg.isNotBlank()) speakBg(speakMsg) else resetToStandby()
+    }
+
+    private fun startAutonomousAgent(goal: String) {
+        val hands = JarvisHandsService.instance
+        if (hands == null) {
+            speakBg("Autonomous Agent ke liye pehle HANDS permission ON karo.")
+            return
+        }
+        voskWakeEngine.stop()
+        isAgentRunning = true
+        agentGoal = goal
+        agentStepIndex = 0
+        consecutiveMisses = 0
+        agentPastSteps.clear()
+        updateBubbleVisual("THINKING")
+        showOrUpdateAgentChecklist("Starting Vision Agent...", listOf("Analyzing: ${goal.take(45)}"), 0)
+        mainHandler.postDelayed({ runNextAgentStep() }, 650L)
+    }
+
+    private fun runNextAgentStep() {
+        if (!isAgentRunning || isDestroyed) return
+        val hands = JarvisHandsService.instance
+        if (hands == null) { stopAutonomousAgent("Hands service disconnect ho gayi."); return }
+        if (agentStepIndex >= 14) { stopAutonomousAgent("Task steps complete ho gaye Yogesh!"); return }
+        agentStepIndex++
+
+        val prefs = getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE)
+        val apiKey = prefs.getString("gemini_api_key", "") ?: ""
+        val model = prefs.getString("gemini_model", "gemini-2.5-flash") ?: "gemini-2.5-flash"
+        val visionEnabled = prefs.getBoolean("vision_agent_enabled", true)
+
+        val curPkg = hands.getCurrentAppPackage()
+        val (uiMap, uiNodes) = AgentScreenHelper.captureUiMap(hands)
+
+        fun askBrain(screenshotJpeg: ByteArray?) {
+            if (!isAgentRunning || isDestroyed) return
+            agentEngine.decideNextStep(apiKey, model, agentGoal, curPkg, uiMap, agentPastSteps, screenshotJpeg) { decision ->
+                handleAgentDecision(hands, uiNodes, decision)
+            }
+        }
+
+        if (visionEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            ScreenCaptureHelper.captureJpeg(hands) { jpeg ->
+                askBrain(jpeg)
+            }
+        } else {
+            askBrain(null)
+        }
+    }
+
+    private fun handleAgentDecision(
+        hands: JarvisHandsService,
+        uiNodes: List<AgentUiNode>,
+        decision: AgentStepDecision
+    ) {
+        if (!isAgentRunning || isDestroyed) return
+        showOrUpdateAgentChecklist(decision.status, decision.checklist, decision.completedCount)
+
+        when (decision.action) {
+            "OPEN_APP" -> {
+                consecutiveMisses = 0
+                agentPastSteps.add("OPEN_APP(${decision.appName})")
+                phoneController.openAppByName(decision.appName)
+                mainHandler.postDelayed({ runNextAgentStep() }, 2400L)
+            }
+            "CLICK_NODE" -> {
+                val target = uiNodes.firstOrNull { it.id == decision.nodeId }
+                if (target != null) {
+                    consecutiveMisses = 0
+                    agentPastSteps.add("CLICK [${target.id}] ${target.label}")
+                    AgentScreenHelper.tapBounds(hands, target.bounds)
+                } else {
+                    consecutiveMisses++
+                    agentPastSteps.add("CLICK_MISS(${decision.nodeId})")
+                    if (consecutiveMisses >= 3) {
+                        hands.scrollNextReel()
+                        consecutiveMisses = 0
+                    }
+                }
+                mainHandler.postDelayed({ runNextAgentStep() }, 1800L)
+            }
+            "CLICK_XY" -> {
+                if (decision.xPercent in 0.01f..0.99f && decision.yPercent in 0.01f..0.99f) {
+                    consecutiveMisses = 0
+                    agentPastSteps.add("CLICK_XY(${"%.2f".format(decision.xPercent)},${"%.2f".format(decision.yPercent)})")
+                    AgentScreenHelper.tapPercent(hands, decision.xPercent, decision.yPercent)
+                } else {
+                    consecutiveMisses++
+                    agentPastSteps.add("CLICK_XY_INVALID")
+                }
+                mainHandler.postDelayed({ runNextAgentStep() }, 1800L)
+            }
+            "TYPE_NODE" -> {
+                val target = uiNodes.firstOrNull { it.id == decision.nodeId }
+                if (target != null) {
+                    consecutiveMisses = 0
+                    agentPastSteps.add("TYPE [${target.id}] ${decision.text}")
+                    val ok = AgentScreenHelper.typeIntoBounds(hands, target.bounds, decision.text, decision.pressEnter)
+                    if (!ok) {
+                        AgentScreenHelper.tapBounds(hands, target.bounds)
+                        mainHandler.postDelayed({
+                            AgentScreenHelper.typeIntoBounds(hands, target.bounds, decision.text, decision.pressEnter)
+                            mainHandler.postDelayed({ runNextAgentStep() }, 1800L)
+                        }, 550L)
+                        return
+                    }
+                } else {
+                    consecutiveMisses++
+                    agentPastSteps.add("TYPE_MISS(${decision.nodeId})")
+                }
+                mainHandler.postDelayed({ runNextAgentStep() }, 1900L)
+            }
+            "SCROLL_DOWN" -> {
+                consecutiveMisses = 0
+                agentPastSteps.add("SCROLL_DOWN")
+                hands.scrollNextReel()
+                mainHandler.postDelayed({ runNextAgentStep() }, 1400L)
+            }
+            "SCROLL_UP" -> {
+                consecutiveMisses = 0
+                agentPastSteps.add("SCROLL_UP")
+                hands.scrollPrevReel()
+                mainHandler.postDelayed({ runNextAgentStep() }, 1400L)
+            }
+            "BACK" -> {
+                consecutiveMisses = 0
+                agentPastSteps.add("BACK")
+                hands.pressBack()
+                mainHandler.postDelayed({ runNextAgentStep() }, 1300L)
+            }
+            "WAIT" -> {
+                agentPastSteps.add("WAIT")
+                mainHandler.postDelayed({ runNextAgentStep() }, 2000L)
+            }
+            else -> {
+                JarvisSoundFx.playSuccessChime(this)
+                mainHandler.postDelayed({
+                    stopAutonomousAgent(decision.status.ifBlank { "Kaam poora ho gaya Yogesh!" })
+                }, 1200L)
+            }
+        }
+    }
+
     override fun onDestroy() {
+        isAgentRunning = false
+        hideAgentChecklist()
         isDestroyed = true; isRunning = false; isWakeMode = false; wakeStatus = ""
         JarvisHandsService.onAutoScrollChanged = null
         mainHandler.removeCallbacksAndMessages(null)

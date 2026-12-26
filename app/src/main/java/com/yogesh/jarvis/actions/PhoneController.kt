@@ -1,7 +1,9 @@
 package com.yogesh.jarvis.actions
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
@@ -10,6 +12,7 @@ import android.os.BatteryManager
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import java.net.URLEncoder
 
 class PhoneController(private val context: Context) {
@@ -62,6 +65,47 @@ class PhoneController(private val context: Context) {
         return "Abhi battery $level percent hai, $status."
     }
 
+    fun hasCallPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CALL_PHONE
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun callPhoneNumber(phoneNumber: String, label: String = ""): String {
+        val digits = phoneNumber.replace(Regex("[^0-9+]"), "")
+        if (digits.length < 3) return "Call karne ke liye valid number nahi mila."
+
+        // Fix Indian 12-digit numbers (91xxxxxxxxxx -> +91xxxxxxxxxx) so carrier never rejects call
+        val dialable = when {
+            digits.startsWith("+") -> digits
+            digits.length == 12 && digits.startsWith("91") -> "+$digits"
+            else -> digits
+        }
+
+        return try {
+            val uri = Uri.fromParts("tel", dialable, null)
+            val action = if (hasCallPermission()) Intent.ACTION_CALL else Intent.ACTION_DIAL
+            val intent = Intent(action, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            val targetText = label.ifBlank { dialable }
+            if (action == Intent.ACTION_CALL) "$targetText ko call laga raha hoon."
+            else "$targetText ka number dialer mein khol diya hai, Call dabao."
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", dialable, null)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+                "${label.ifBlank { dialable }} ka dialer khol diya hai."
+            } catch (_: Exception) {
+                "Call dialer open nahi ho paya."
+            }
+        }
+    }
+
     fun openCamera(): String {
         return try {
             val intent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
@@ -69,7 +113,7 @@ class PhoneController(private val context: Context) {
             }
             context.startActivity(intent)
             "Camera khol raha hoon."
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "Camera nahi khul paya."
         }
     }
@@ -88,7 +132,7 @@ class PhoneController(private val context: Context) {
                 "BLUETOOTH" -> "Bluetooth settings khol di hai."
                 else -> "Phone settings khol di hai."
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "Settings nahi khul payi."
         }
     }
@@ -103,7 +147,7 @@ class PhoneController(private val context: Context) {
             }
             context.startActivity(intent)
             "$minutes minute ka timer set kar raha hoon."
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "Timer app nahi mila."
         }
     }
@@ -115,7 +159,7 @@ class PhoneController(private val context: Context) {
             }
             context.startActivity(intent)
             "Alarm khol raha hoon."
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "Alarm app nahi khul paya."
         }
     }
@@ -126,7 +170,7 @@ class PhoneController(private val context: Context) {
             audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
         } catch (_: Exception) {}
         setTimer(minutes)
-        return "Study mode active! Media mute kar diya hai aur $minutes minute ka focus timer laga raha hoon. All the best Yogesh!"
+        return "Study mode active! Media mute aur $minutes minute ka focus timer laga raha hoon."
     }
 
     fun startNightMode(): String {
@@ -165,7 +209,7 @@ class PhoneController(private val context: Context) {
                 }
             }
             "YouTube par $cleanQuery search kar raha hoon."
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "YouTube par search nahi ho paya."
         }
     }
@@ -189,7 +233,7 @@ class PhoneController(private val context: Context) {
                 context.startActivity(fallback)
             }
             "Chrome par $cleanQuery search kar raha hoon."
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "Chrome par search nahi ho paya."
         }
     }

@@ -76,6 +76,7 @@ data class ChatMessage(val sender: String, val text: String)
 
 class MainActivity : ComponentActivity() {
     private val bgWhatsAppTrigger = mutableStateOf<Pair<String, String>?>(null)
+    private val bgCallTrigger = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,7 +84,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             JarvisMainScreen(
                 incomingWhatsApp = bgWhatsAppTrigger.value,
-                onConsumedWhatsApp = { bgWhatsAppTrigger.value = null }
+                onConsumedWhatsApp = { bgWhatsAppTrigger.value = null },
+                incomingCallTarget = bgCallTrigger.value,
+                onConsumedCall = { bgCallTrigger.value = null }
             )
         }
     }
@@ -98,6 +101,10 @@ class MainActivity : ComponentActivity() {
         val msg = intent?.getStringExtra("BG_WHATSAPP_MSG")
         if (!contact.isNullOrBlank()) {
             bgWhatsAppTrigger.value = contact to (msg ?: "Hello")
+        }
+        val callTarget = intent?.getStringExtra("BG_CALL_TARGET")
+        if (!callTarget.isNullOrBlank()) {
+            bgCallTrigger.value = callTarget
         }
     }
 }
@@ -114,7 +121,9 @@ private fun bitmapToCompressedJpeg(src: Bitmap): ByteArray {
 @Composable
 fun JarvisMainScreen(
     incomingWhatsApp: Pair<String, String>?,
-    onConsumedWhatsApp: () -> Unit
+    onConsumedWhatsApp: () -> Unit,
+    incomingCallTarget: String?,
+    onConsumedCall: () -> Unit
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -133,6 +142,7 @@ fun JarvisMainScreen(
     var contactsGranted by remember { mutableStateOf(whatsAppController.hasContactsPermission()) }
 
     var autoSendWa by remember { mutableStateOf(prefs.getBoolean("auto_send_wa", true)) }
+    var visionAgentOn by remember { mutableStateOf(prefs.getBoolean("vision_agent_enabled", true)) }
     var notifReaderOn by remember { mutableStateOf(JarvisNotificationService.isReaderOn(context)) }
     var soundFxOn by remember { mutableStateOf(JarvisSoundFx.isEnabled(context)) }
     var voiceRate by remember { mutableFloatStateOf(prefs.getFloat("voice_rate", 1.03f)) }
@@ -152,6 +162,8 @@ fun JarvisMainScreen(
     var typedInput by remember { mutableStateOf("") }
     var pendingWhatsApp by remember { mutableStateOf<PendingWhatsAppAction?>(null) }
     var pendingAfterContactsPerm by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingCallTarget by remember { mutableStateOf<String?>(null) }
+    var pendingCallNumberLabel by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val handsReady = JarvisHandsService.isConnected
     val autoScrolling = JarvisHandsService.isAutoScrolling
@@ -166,7 +178,7 @@ fun JarvisMainScreen(
             listOf(
                 ChatMessage(
                     "JARVIS",
-                    "Namaste Yogesh! JARVIS ULTRA MARK VII (Final Edition) online hai — Direct Auto-Send WhatsApp (no popup!), Permanent Memory, Screen Reader, Notification Reader, Voice Studio aur Home Screen Anime Icon Switcher sab ready hai!"
+                    "Namaste Yogesh! Mark XII ready hai — Direct Phone Call (no WhatsApp mix-up!), Vision-Powered Agent (screen dekh kar tap!), aur Permanent Signed Build support sab ready hai!"
                 )
             )
         )
@@ -242,6 +254,23 @@ fun JarvisMainScreen(
         if (granted) reply("Mic permission mil gayi! Ab dobara tap karo.") else liveTranscript = "Microphone permission zaroori hai."
     }
 
+    val callPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+        val pending = pendingCallNumberLabel
+        pendingCallNumberLabel = null
+        if (pending != null) {
+            reply(phoneController.callPhoneNumber(pending.first, pending.second))
+        }
+    }
+
+    fun startPhoneCallResolved(number: String, label: String) {
+        if (!phoneController.hasCallPermission()) {
+            pendingCallNumberLabel = number to label
+            callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
+        } else {
+            reply(phoneController.callPhoneNumber(number, label))
+        }
+    }
+
     fun sendWhatsAppDirectly(action: PendingWhatsAppAction) {
         whatsAppController.openWhatsAppChat(action)
         val hands = JarvisHandsService.instance
@@ -280,24 +309,41 @@ fun JarvisMainScreen(
 
         val best = matches.first()
         val action = PendingWhatsAppAction(best.name, best.phone, finalMsg)
-        if (autoSendWa) {
-            // NO confirmation popup! Direct open & send
-            sendWhatsAppDirectly(action)
-        } else {
+        if (autoSendWa) sendWhatsAppDirectly(action)
+        else {
             pendingWhatsApp = action
             reply("Kya main ${best.name} ko ye WhatsApp bheju: '$finalMsg'? Confirm dabao.")
         }
     }
 
+    fun resolveAndCallAfterContactsPerm(target: String) {
+        val cleanTarget = target.trim()
+        val onlyDigits = cleanTarget.replace(Regex("[^0-9+]"), "")
+        if (onlyDigits.length >= 7) {
+            startPhoneCallResolved(onlyDigits, cleanTarget)
+            return
+        }
+        val matches = whatsAppController.findContacts(cleanTarget)
+        val best = matches.firstOrNull()
+        if (best != null) startPhoneCallResolved(best.phone, best.name)
+        else reply("Contacts mein '$cleanTarget' ka number nahi mila.")
+    }
+
     val contactsPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         contactsGranted = granted
         if (granted) {
-            val pending = pendingAfterContactsPerm
+            val waPending = pendingAfterContactsPerm
             pendingAfterContactsPerm = null
-            if (pending != null) prepareWhatsAppMessageAfterPerm(pending.first, pending.second)
-            else reply("Contacts permission ON ho gayi!")
+            val callPending = pendingCallTarget
+            pendingCallTarget = null
+            when {
+                callPending != null -> resolveAndCallAfterContactsPerm(callPending)
+                waPending != null -> prepareWhatsAppMessageAfterPerm(waPending.first, waPending.second)
+                else -> reply("Contacts permission ON ho gayi!")
+            }
         } else {
             pendingAfterContactsPerm = null
+            pendingCallTarget = null
             reply("Contacts permission ke bina saved number nahi dhundh sakta.")
         }
     }
@@ -310,6 +356,23 @@ fun JarvisMainScreen(
             return
         }
         prepareWhatsAppMessageAfterPerm(contactName, msgText)
+    }
+
+    fun preparePhoneCall(target: String) {
+        val clean = target.trim()
+        if (clean.isBlank()) { reply("Kisko call karna hai? Naam ya number bolo."); return }
+        val onlyDigits = clean.replace(Regex("[^0-9+]"), "")
+        if (onlyDigits.length >= 7) {
+            startPhoneCallResolved(onlyDigits, clean)
+            return
+        }
+        if (!whatsAppController.hasContactsPermission()) {
+            pendingCallTarget = clean
+            reply("Call karne ke liye pehle Contacts permission Allow dabao.")
+            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+            return
+        }
+        resolveAndCallAfterContactsPerm(clean)
     }
 
     fun ensureOverlayAndMic(): Boolean {
@@ -349,16 +412,14 @@ fun JarvisMainScreen(
 
     fun toggleNotificationReader() {
         if (!JarvisNotificationService.isPermissionGranted(context)) {
-            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
+            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
             reply("Notification Access mein 'JARVIS Notification Reader' ko ON kar do, phir wapas aakar tap karo.")
             return
         }
         val next = !notifReaderOn
         JarvisNotificationService.setReaderOn(context, next)
         notifReaderOn = next
-        reply(if (next) "Notification Reader ON! Ab naye WhatsApp/SMS aane par main bolkar sunaunga." else "Notification Reader band kar diya.")
+        reply(if (next) "Notification Reader ON!" else "Notification Reader band kar diya.")
     }
 
     fun openAccessibilitySettings() {
@@ -373,9 +434,29 @@ fun JarvisMainScreen(
         }
     }
 
+    LaunchedEffect(incomingCallTarget) {
+        if (incomingCallTarget != null) {
+            preparePhoneCall(incomingCallTarget)
+            onConsumedCall()
+        }
+    }
+
     fun executeBrainAction(res: BrainResponse) {
         val hands = JarvisHandsService.instance
         when (res.action) {
+            "CALL_PHONE" -> preparePhoneCall(res.target)
+            "AGENT_TASK" -> {
+                if (hands == null) { openAccessibilitySettings(); return }
+                if (!ensureOverlayAndMic()) return
+                reply("Vision Agent shuru kar raha hoon, screen par live steps dekho!")
+                val svc = Intent(context, JarvisOverlayService::class.java).apply {
+                    action = JarvisOverlayService.ACTION_START_AGENT
+                    putExtra("AGENT_GOAL", res.message)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(svc)
+                else context.startService(svc)
+                activity?.moveTaskToBack(true)
+            }
             "MEMORY_SAVE" -> {
                 JarvisMemoryManager.addMemory(context, res.message)
                 memoriesList = JarvisMemoryManager.getMemories(context)
@@ -453,9 +534,9 @@ fun JarvisMainScreen(
             }
             "AUTO_SCROLL_START" -> {
                 if (hands == null) { openAccessibilitySettings(); return }
-                val secs = res.target.toIntOrNull() ?: 10
+                val secs = res.target.toIntOrNull() ?: 15
                 if (res.message.isNotBlank()) {
-                    reply("${res.message} kholkar har $secs second mein auto-reel chala raha hoon.")
+                    reply("${res.message} kholkar Smart Auto-Reel chala raha hoon.")
                     phoneController.openAppByName(res.message)
                     hands.startAutoScroll(secs, 3500L)
                 } else {
@@ -526,7 +607,6 @@ fun JarvisMainScreen(
     val pColor = activeTheme.primaryColor
     val aColor = activeTheme.accentColor
 
-    // Memory Manager Dialog (Phase 7)
     if (showMemoryDialog) {
         var newMemText by remember { mutableStateOf("") }
         AlertDialog(
@@ -539,21 +619,11 @@ fun JarvisMainScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(activeTheme.bgTopColor)
-                                .border(1.dp, pColor.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                                .padding(9.dp)
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(activeTheme.bgTopColor)
+                                .border(1.dp, pColor.copy(alpha = 0.5f), RoundedCornerShape(10.dp)).padding(9.dp)
                         ) {
                             if (newMemText.isEmpty()) Text("Naya note likho...", color = Color.Gray, fontSize = 12.sp)
-                            BasicTextField(
-                                value = newMemText,
-                                onValueChange = { newMemText = it },
-                                textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
-                                cursorBrush = SolidColor(pColor),
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            BasicTextField(value = newMemText, onValueChange = { newMemText = it }, textStyle = TextStyle(color = Color.White, fontSize = 13.sp), cursorBrush = SolidColor(pColor), modifier = Modifier.fillMaxWidth())
                         }
                         Button(
                             onClick = {
@@ -566,31 +636,21 @@ fun JarvisMainScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = pColor, contentColor = Color.Black)
                         ) { Text("Add", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                     }
-
                     if (memoriesList.isEmpty()) {
                         Text("Abhi koi memory saved nahi hai. Bolo 'Yaad rakhna...' ya upar add karo.", fontSize = 12.sp, color = Color.LightGray)
                     } else {
                         memoriesList.forEachIndexed { idx, item ->
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(activeTheme.bgTopColor)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(activeTheme.bgTopColor).padding(horizontal = 10.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text("• $item", color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                                Text(
-                                    "DEL",
-                                    color = Color(0xFFFF6B6B),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
+                                Text("DEL", color = Color(0xFFFF6B6B), fontSize = 10.sp, fontWeight = FontWeight.Bold,
                                     modifier = Modifier.clickable {
                                         JarvisMemoryManager.removeMemory(context, idx)
                                         memoriesList = JarvisMemoryManager.getMemories(context)
-                                    }.padding(start = 8.dp)
-                                )
+                                    }.padding(start = 8.dp))
                             }
                         }
                     }
@@ -600,7 +660,6 @@ fun JarvisMainScreen(
         )
     }
 
-    // Voice & Automation Studio Dialog (Phase 9 + Auto-Send Control)
     if (showStudioDialog) {
         AlertDialog(
             onDismissRequest = { showStudioDialog = false },
@@ -609,19 +668,27 @@ fun JarvisMainScreen(
             textContentColor = Color.White,
             title = { Text("Voice & Automation Studio", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Vision Agent (Phase 12)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Screen dekh kar unlabeled icons tap karega", fontSize = 10.sp, color = aColor)
+                        }
+                        Switch(checked = visionAgentOn, onCheckedChange = {
+                            visionAgentOn = it
+                            prefs.edit().putBoolean("vision_agent_enabled", it).apply()
+                        })
+                    }
+
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("WhatsApp Auto-Send", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             Text("No confirm popup + auto tap Send", fontSize = 10.sp, color = aColor)
                         }
-                        Switch(
-                            checked = autoSendWa,
-                            onCheckedChange = {
-                                autoSendWa = it
-                                prefs.edit().putBoolean("auto_send_wa", it).apply()
-                            }
-                        )
+                        Switch(checked = autoSendWa, onCheckedChange = {
+                            autoSendWa = it
+                            prefs.edit().putBoolean("auto_send_wa", it).apply()
+                        })
                     }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -629,38 +696,21 @@ fun JarvisMainScreen(
                             Text("Sci-Fi Sound FX", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             Text("Wake chirp & action chimes", fontSize = 10.sp, color = aColor)
                         }
-                        Switch(
-                            checked = soundFxOn,
-                            onCheckedChange = {
-                                soundFxOn = it
-                                JarvisSoundFx.setEnabled(context, it)
-                                if (it) JarvisSoundFx.playConfirmBeep(context)
-                            }
-                        )
+                        Switch(checked = soundFxOn, onCheckedChange = {
+                            soundFxOn = it
+                            JarvisSoundFx.setEnabled(context, it)
+                            if (it) JarvisSoundFx.playConfirmBeep(context)
+                        })
                     }
 
                     Text("Voice Speed: ${String.format(Locale.US, "%.2fx", voiceRate)}", fontSize = 12.sp, color = aColor)
-                    Slider(
-                        value = voiceRate,
-                        onValueChange = {
-                            voiceRate = it
-                            prefs.edit().putFloat("voice_rate", it).apply()
-                        },
-                        valueRange = 0.7f..1.4f
-                    )
+                    Slider(value = voiceRate, onValueChange = { voiceRate = it; prefs.edit().putFloat("voice_rate", it).apply() }, valueRange = 0.7f..1.4f)
 
                     Text("Voice Pitch: ${String.format(Locale.US, "%.2f", voicePitch)}", fontSize = 12.sp, color = aColor)
-                    Slider(
-                        value = voicePitch,
-                        onValueChange = {
-                            voicePitch = it
-                            prefs.edit().putFloat("voice_pitch", it).apply()
-                        },
-                        valueRange = 0.7f..1.35f
-                    )
+                    Slider(value = voicePitch, onValueChange = { voicePitch = it; prefs.edit().putFloat("voice_pitch", it).apply() }, valueRange = 0.7f..1.35f)
 
                     Button(
-                        onClick = { voiceManager?.speak("Namaste Yogesh! Ye meri nayi voice setting hai, kaisi lag rahi hai?") },
+                        onClick = { voiceManager?.speak("Namaste Yogesh! Ye meri nayi voice setting hai.") },
                         colors = ButtonDefaults.buttonColors(containerColor = pColor, contentColor = Color.Black),
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Test Voice", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
@@ -670,7 +720,6 @@ fun JarvisMainScreen(
         )
     }
 
-    // Vision Dialog
     if (showVisionDialog) {
         AlertDialog(
             onDismissRequest = { showVisionDialog = false },
@@ -682,21 +731,11 @@ fun JarvisMainScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Koi bhi notebook question, diagram ya photo dikhao (optional sawal likho):", fontSize = 12.sp, color = aColor)
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(activeTheme.bgTopColor)
-                            .border(1.dp, pColor.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-                            .padding(10.dp)
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(activeTheme.bgTopColor)
+                            .border(1.dp, pColor.copy(alpha = 0.6f), RoundedCornerShape(10.dp)).padding(10.dp)
                     ) {
                         if (visionPrompt.isEmpty()) Text("e.g. Is question ko solve karo...", color = Color.Gray, fontSize = 12.sp)
-                        BasicTextField(
-                            value = visionPrompt,
-                            onValueChange = { visionPrompt = it },
-                            textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
-                            cursorBrush = SolidColor(pColor),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        BasicTextField(value = visionPrompt, onValueChange = { visionPrompt = it }, textStyle = TextStyle(color = Color.White, fontSize = 13.sp), cursorBrush = SolidColor(pColor), modifier = Modifier.fillMaxWidth())
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
@@ -722,7 +761,6 @@ fun JarvisMainScreen(
         )
     }
 
-    // Anime Theme + Custom Photo + Home Screen App Icon Switcher Dialog
     if (showThemeDialog) {
         AlertDialog(
             onDismissRequest = { showThemeDialog = false },
@@ -738,9 +776,7 @@ fun JarvisMainScreen(
                             val isSel = iconOpt.aliasName == activeIconAlias
                             val col = Color(android.graphics.Color.parseColor(iconOpt.accentHex))
                             Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
                                     .background(if (isSel) col.copy(alpha = 0.28f) else activeTheme.bgTopColor)
                                     .border(1.dp, col, RoundedCornerShape(10.dp))
                                     .clickable {
@@ -750,9 +786,7 @@ fun JarvisMainScreen(
                                     }
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center
-                            ) {
-                                Text(iconOpt.label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
+                            ) { Text(iconOpt.label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
                         }
                     }
 
@@ -761,9 +795,7 @@ fun JarvisMainScreen(
                     JarvisThemeManager.themes.forEach { t ->
                         val selected = t.id == activeTheme.id
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                                 .background(if (selected) t.primaryColor.copy(alpha = 0.25f) else activeTheme.bgTopColor)
                                 .border(1.dp, t.primaryColor, RoundedCornerShape(12.dp))
                                 .clickable {
@@ -791,11 +823,7 @@ fun JarvisMainScreen(
 
                     if (customAvatar != null) {
                         TextButton(
-                            onClick = {
-                                JarvisThemeManager.clearCustomAvatar(context)
-                                customAvatar = null
-                                notifyBubbleThemeRefresh()
-                            },
+                            onClick = { JarvisThemeManager.clearCustomAvatar(context); customAvatar = null; notifyBubbleThemeRefresh() },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Custom Photo Hatao", color = Color(0xFFFF6B6B), fontSize = 12.sp) }
                     }
@@ -876,9 +904,7 @@ fun JarvisMainScreen(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(activeTheme.bgTopColor, activeTheme.bgMidColor, activeTheme.bgTopColor)))
+        modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(activeTheme.bgTopColor, activeTheme.bgMidColor, activeTheme.bgTopColor)))
     ) {
         Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
             val c = pColor.copy(alpha = 0.45f)
@@ -938,7 +964,7 @@ fun JarvisMainScreen(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 item { HudChip(if (wakeModeOn) "HEY JARVIS: ON" else "HEY JARVIS: OFF", wakeModeOn, pColor, aColor) { toggleHandsFreeWake() } }
                 item { HudChip("THEME / ICON", true, pColor, aColor) { showThemeDialog = true } }
-                item { HudChip("STUDIO", autoSendWa, pColor, aColor) { showStudioDialog = true } }
+                item { HudChip("STUDIO", visionAgentOn, pColor, aColor) { showStudioDialog = true } }
                 item { HudChip("VISION EYE", true, pColor, aColor) { showVisionDialog = true } }
                 item { HudChip("MEMORY (${memoriesList.size})", memoriesList.isNotEmpty(), pColor, aColor) { memoriesList = JarvisMemoryManager.getMemories(context); showMemoryDialog = true } }
                 item { HudChip(if (notifReaderOn) "NOTIF READ: ON" else "NOTIF READ: OFF", notifReaderOn, pColor, aColor) { toggleNotificationReader() } }
@@ -946,7 +972,7 @@ fun JarvisMainScreen(
                 item { HudChip(if (apiKey.isNotBlank()) "BRAIN: ON" else "API KEY", apiKey.isNotBlank(), pColor, aColor) { showApiDialog = true } }
                 item { HudChip(if (handsReady) "HANDS: ON" else "HANDS: OFF", handsReady, pColor, aColor) { openAccessibilitySettings() } }
                 item { HudChip(if (bgBubbleOn) "BUBBLE: ON" else "BUBBLE: OFF", bgBubbleOn, pColor, aColor) { toggleBackgroundBubble() } }
-                item { HudChip(if (autoScrolling) "STOP REELS" else "AUTO REELS", autoScrolling, pColor, aColor) { if (autoScrolling) executeBrainAction(BrainResponse("AUTO_SCROLL_STOP")) else executeBrainAction(BrainResponse("AUTO_SCROLL_START", target = "10")) } }
+                item { HudChip(if (autoScrolling) "STOP REELS" else "AUTO REELS", autoScrolling, pColor, aColor) { if (autoScrolling) executeBrainAction(BrainResponse("AUTO_SCROLL_STOP")) else executeBrainAction(BrainResponse("AUTO_SCROLL_START", target = "15")) } }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -965,10 +991,7 @@ fun JarvisMainScreen(
                             Text(msg.sender, color = if (isUser) aColor else pColor, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
                             if (!isUser) {
                                 Text(
-                                    "COPY",
-                                    color = aColor.copy(alpha = 0.75f),
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    "COPY", color = aColor.copy(alpha = 0.75f), fontSize = 9.sp, fontWeight = FontWeight.Bold,
                                     modifier = Modifier.clickable {
                                         clipboard.setText(AnnotatedString(msg.text))
                                         Toast.makeText(context, "Copied!", Toast.LENGTH_SHORT).show()
@@ -981,9 +1004,7 @@ fun JarvisMainScreen(
                             modifier = Modifier.clip(RoundedCornerShape(12.dp))
                                 .background(if (isUser) aColor.copy(alpha = 0.22f) else activeTheme.bgMidColor.copy(alpha = 0.92f))
                                 .padding(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            Text(text = msg.text, color = Color.White, fontSize = 14.sp)
-                        }
+                        ) { Text(text = msg.text, color = Color.White, fontSize = 14.sp) }
                     }
                 }
             }

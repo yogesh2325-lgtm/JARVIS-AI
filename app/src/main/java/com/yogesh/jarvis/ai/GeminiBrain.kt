@@ -37,6 +37,10 @@ class GeminiBrain {
 
             Available actions:
             - "CHAT": general baat, teaching (Class 10 Science/Maths/SST), coding, game ideas, advice.
+            - "CALL_PHONE": kisi ko phone call karne ke liye (target = contact name ya phone number). IMPORTANT: Call ya phone lagane ke liye KABHI WHATSAPP_TEXT mat use karo, HAMESHA CALL_PHONE use karo!
+            - "WHATSAPP_TEXT": sirf WhatsApp message bhejne ke liye (target = contact name, message = exact message text).
+            - "WHATSAPP_MEDIA": target = "image" or "video".
+            - "AGENT_TASK": multi-step phone UI task (jaise Instagram kholkar search + follow + comment), message = full user goal.
             - "MEMORY_SAVE": jab user bole kuch yaad rakhna hai (message = fact to remember).
             - "MEMORY_LIST" / "MEMORY_CLEAR"
             - "READ_SCREEN": khuli hui screen par likha text padhkar samjhane ke liye.
@@ -49,8 +53,6 @@ class GeminiBrain {
             - "FLASHLIGHT_ON" / "FLASHLIGHT_OFF" / "BATTERY"
             - "VOLUME_UP" / "VOLUME_DOWN" / "VOLUME_MUTE"
             - "OPEN_APP": target = English app name.
-            - "WHATSAPP_TEXT": target = contact name, message = message text.
-            - "WHATSAPP_MEDIA": target = "image" or "video".
             - "SCROLL_NEXT" / "SCROLL_PREV" / "AUTO_SCROLL_START" / "AUTO_SCROLL_STOP"
             - "TAP_TEXT" / "NAV_BACK" / "NAV_HOME" / "NAV_NOTIFICATIONS" / "LOCK_SCREEN"
             - "TIMER" / "ALARM" / "CAMERA" / "SETTINGS_WIFI" / "SETTINGS_BLUETOOTH" / "SETTINGS_GENERAL"
