@@ -190,7 +190,7 @@ class JarvisHandsService : AccessibilityService() {
     }
 
     override fun onKeyEvent(event: KeyEvent?): Boolean {
-        if (event != null && event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE).getBoolean("vol_double_click_enabled", true)) {
+        if (event != null && event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && getSharedPreferences("jarvis_ultra_prefs", android.content.Context.MODE_PRIVATE).getBoolean("vol_double_click_enabled", true)) {
             when (event.action) {
                 KeyEvent.ACTION_DOWN -> {
                     if (event.repeatCount > 0) return true
