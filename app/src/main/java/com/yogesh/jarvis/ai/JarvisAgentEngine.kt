@@ -119,7 +119,7 @@ class JarvisAgentEngine {
             var lastErr = "Network error"
             for (model in models) {
                 try {
-                    val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}"
+                    val endpoint = if (apiKey.trim().startsWith("AQ.")) "https://aiplatform.googleapis.com/v1/publishers/google/models/$model:generateContent?key=${apiKey.trim()}" else "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}"
                     val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         setRequestProperty("Content-Type", "application/json; charset=UTF-8")

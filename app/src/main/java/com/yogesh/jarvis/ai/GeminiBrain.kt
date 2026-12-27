@@ -128,7 +128,7 @@ DYNAMIC PROFILE & BEST-FRIEND HUMAN BRAIN:
 
             for (model in models) {
                 try {
-                    val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}"
+                    val endpoint = if (apiKey.trim().startsWith("AQ.")) "https://aiplatform.googleapis.com/v1/publishers/google/models/$model:generateContent?key=${apiKey.trim()}" else "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}"
                     val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
@@ -183,7 +183,7 @@ DYNAMIC PROFILE & BEST-FRIEND HUMAN BRAIN:
             var lastError = "Network error"
             for (model in models) {
                 try {
-                    val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}"
+                    val endpoint = if (apiKey.trim().startsWith("AQ.")) "https://aiplatform.googleapis.com/v1/publishers/google/models/$model:generateContent?key=${apiKey.trim()}" else "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}"
                     val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
@@ -251,7 +251,7 @@ DYNAMIC PROFILE & BEST-FRIEND HUMAN BRAIN:
         history: List<Pair<String, String>>,
         memories: List<String>
     ): BrainResponse? {
-        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+        val endpoint = if (apiKey.trim().startsWith("AQ.")) "https://aiplatform.googleapis.com/v1/publishers/google/models/$model:generateContent?key=${apiKey.trim()}" else "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}"
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")

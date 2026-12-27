@@ -36,6 +36,7 @@ class JarvisMiniListenActivity : ComponentActivity() {
     private val statusText = mutableStateOf("● J.A.R.V.I.S SUN RAHA HAI...")
     private val liveText = mutableStateOf("Command bolo (tap bahar = cancel)")
     private var finishedAlready = false
+    private var micRetried = false
 
     private val watchdog = Runnable {
         if (!finishedAlready) {
@@ -92,8 +93,8 @@ class JarvisMiniListenActivity : ComponentActivity() {
             }
         }
 
-        handler.postDelayed(watchdog, 9000L)
-        handler.postDelayed({ startMic() }, 120L)
+        handler.postDelayed(watchdog, 15000L)
+        handler.postDelayed({ startMic() }, 550L)
     }
 
     private fun startMic() {
@@ -106,7 +107,7 @@ class JarvisMiniListenActivity : ComponentActivity() {
                     }
                     override fun onBeginningOfSpeech() {
                         handler.removeCallbacks(watchdog)
-                        handler.postDelayed(watchdog, 9000L)
+                        handler.postDelayed(watchdog, 15000L)
                     }
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
@@ -114,6 +115,13 @@ class JarvisMiniListenActivity : ComponentActivity() {
                         statusText.value = "● PROCESSING..."
                     }
                     override fun onError(error: Int) {
+            if (!finishedAlready && !micRetried && (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_AUDIO || error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_NO_MATCH)) {
+                micRetried = true
+                try { speechRecognizer?.cancel(); speechRecognizer?.destroy() } catch (_: Exception) {}
+                speechRecognizer = null
+                handler.postDelayed({ startMic() }, 450L)
+                return
+            }
                         if (finishedAlready) return
                         statusText.value = "● AAWAZ NAHI AAYI"
                         liveText.value = "Dobara bubble tap karke bolo"
