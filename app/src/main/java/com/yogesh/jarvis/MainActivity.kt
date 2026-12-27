@@ -614,6 +614,7 @@ fun JarvisMainScreen(
         if (rouAns != null) { remindersList = com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context); reply(rouAns); return }
         val notifReplyAns = com.yogesh.jarvis.features.JarvisNotificationReplyManager.tryHandleReplyVoice(context, clean)
         if (notifReplyAns != null) { reply(notifReplyAns); return }
+        if (com.yogesh.jarvis.features.JarvisUniversalToolbox.tryHandle(context, clean) { ans -> reply(ans) }) return
         if (com.yogesh.jarvis.features.JarvisConnectorManager.tryHandleConnectorVoice(context, clean) { ans -> reply(ans) }) {
             reply("Direct Connector par kaam bhej diya hai...")
             return
@@ -736,6 +737,15 @@ fun JarvisMainScreen(
             reply(lines.random())
         }
     }
+    LaunchedEffect(Unit) {
+        while (true) {
+            if (com.yogesh.jarvis.features.JarvisVolTriggerHelper.pendingAutoMic) {
+                com.yogesh.jarvis.features.JarvisVolTriggerHelper.pendingAutoMic = false
+                voiceManager?.startListening()
+            }
+            kotlinx.coroutines.delay(400L)
+        }
+    }
     if (showSettingsDialog) {
         AlertDialog(
             onDismissRequest = { showSettingsDialog = false },
@@ -752,8 +762,8 @@ fun JarvisMainScreen(
                         Text(if (connEnabled) "🔗 Direct Connectors: ON" else "🔗 Direct Connectors (Auto-Video / Cloud)")
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(onClick = { routinesList = com.yogesh.jarvis.features.JarvisRoutineManager.getRoutines(context); showSettingsDialog = false; showRoutinesDialog = true }, modifier = Modifier.weight(1f)) { Text("⚡ Routines") }
-                        Button(onClick = { remindersList = com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context); showSettingsDialog = false; showRemindersDialog = true }, modifier = Modifier.weight(1f)) { Text("⏰ Reminders") }
+                        Button(onClick = { routinesList = com.yogesh.jarvis.features.JarvisRoutineManager.getRoutines(context); showSettingsDialog = false; showRoutinesDialog = true }, modifier = Modifier.weight(1f)) { Text("⚡ P13: Routines") }
+                        Button(onClick = { remindersList = com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context); showSettingsDialog = false; showRemindersDialog = true }, modifier = Modifier.weight(1f)) { Text("⏰ P14: Reminders") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(onClick = { showSettingsDialog = false; showApiDialog = true }, modifier = Modifier.weight(1f)) { Text(if (apiKey.isNotBlank()) "🔑 API: ON" else "🔑 API Key") }
@@ -958,6 +968,11 @@ fun JarvisMainScreen(
                             }
                         }
                     }
+                    Button(onClick = {
+                        com.yogesh.jarvis.features.JarvisReminderManager.addReminder(context, "Phase 14 Talking Reminder 100% chal raha hai!", System.currentTimeMillis() + 60_000L)
+                        remindersList = com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context)
+                        reply("1 minute ka test talking reminder set kar diya hai!")
+                    }, modifier = Modifier.fillMaxWidth()) { Text("⏱ TEST TALKING REMINDER (1 MIN)") }
                     Text("Quick Add Reminder:", fontWeight = FontWeight.Bold)
                     OutlinedTextField(value = newReminderText, onValueChange = { newReminderText = it }, label = { Text("Kya yaad dilana hai?") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = newReminderMins, onValueChange = { newReminderMins = it }, label = { Text("Kitne minute baad?") }, singleLine = true, modifier = Modifier.fillMaxWidth())

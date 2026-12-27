@@ -105,6 +105,7 @@ class JarvisOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        com.yogesh.jarvis.features.JarvisVolTriggerHelper.isOverlayRunning = true
         isRunning = true
         isDestroyed = false
         phoneController = PhoneController(this)
@@ -291,31 +292,35 @@ class JarvisOverlayService : Service() {
     }
 
     private fun startForegroundNotification() {
-        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "JARVIS Background Assistant", NotificationManager.IMPORTANCE_LOW))
-        }
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
-        val pi = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val notification = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("J.A.R.V.I.S ULTRA Active")
-            .setContentText("Bolo 'Hey Jarvis', Tap Bubble, ya 2x Volume Down")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentIntent(pi)
-            .setOngoing(true)
-            .build()
-
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(101, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                startForeground(101, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-            } else startForeground(101, notification)
-        } catch (_: Exception) {
-            startForeground(101, notification)
-        }
+            val chId = "jarvis_overlay_channel"
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                val nm = getSystemService(android.app.NotificationManager::class.java)
+                val ch = android.app.NotificationChannel(chId, "JARVIS Background AI", android.app.NotificationManager.IMPORTANCE_LOW)
+                nm?.createNotificationChannel(ch)
+            }
+            val builder = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                android.app.Notification.Builder(this, chId)
+            } else {
+                @Suppress("DEPRECATION")
+                android.app.Notification.Builder(this)
+            }
+            val notification = builder
+                .setContentTitle(com.yogesh.jarvis.features.JarvisProfileManager.getAiName(this) + " Active")
+                .setContentText("Volume Down 2x dabao ya Hey Jarvis bolo")
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .build()
+            val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && hasMic) {
+                try {
+                    startForeground(101, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                } catch (_: Exception) {
+                    try { startForeground(101, notification) } catch (_: Exception) {}
+                }
+            } else {
+                try { startForeground(101, notification) } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
     }
 
     private fun launchTransparentMiniMic() {
@@ -431,7 +436,9 @@ class JarvisOverlayService : Service() {
 
         bubbleContainer = container; bubbleAvatarView = avatarImg; bubbleTextView = labelView
         if (!getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE).getBoolean("show_floating_bubble", false)) { container.visibility = View.GONE }
-        windowManager?.addView(container, params)
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M || android.provider.Settings.canDrawOverlays(this)) {
+            try { windowManager?.addView(container, params) } catch (_: Exception) {}
+        }
         refreshBubbleAvatarAndTheme()
     }
 
@@ -468,6 +475,7 @@ class JarvisOverlayService : Service() {
         if (rouAns != null) { speakBg(rouAns); return }
         val notifReplyAns = com.yogesh.jarvis.features.JarvisNotificationReplyManager.tryHandleReplyVoice(this, spokenText)
         if (notifReplyAns != null) { speakBg(notifReplyAns); return }
+        if (com.yogesh.jarvis.features.JarvisUniversalToolbox.tryHandle(this, spokenText) { ans -> speakBg(ans) }) return
         if (com.yogesh.jarvis.features.JarvisConnectorManager.tryHandleConnectorVoice(this, spokenText) { ans -> speakBg(ans) }) {
             speakBg("Direct Connector par kaam bhej diya hai...")
             return
@@ -501,6 +509,18 @@ class JarvisOverlayService : Service() {
         if (inOtherChatApp && !wantsWhatsApp && !wantsCall && (fast?.action == "WHATSAPP_TEXT" || wantsChatAction)) {
             startAutonomousAgent("User is ALREADY inside app (" + curApp + "). Do NOT open WhatsApp. Stay inside " + curApp + " and complete this directly: " + spokenText)
             return
+        }
+        if (fast == null) {
+            val wantsUniversalAgent = listOf(
+                "order karo", "book karo", "add to cart", "story lagao", "status lagao",
+                "follow karo", "unfollow karo", "bio change", "profile edit", "dark mode",
+                "delete karo", "download karo", "share karo", "post karo", "khol kar", "kholkar",
+                "खोलकर", "ऑर्डर करो", "डाउनलोड करो", "स्टोरी लगाओ", "डिलीट करो"
+            ).any { lowSpoken.contains(it) }
+            if (wantsUniversalAgent) {
+                startAutonomousAgent("Complete this phone task smartly step-by-step (current app: " + curApp + "): " + spokenText)
+                return
+            }
         }
         if (fast?.action == "YOUTUBE_COMMENT" && curApp.contains("youtube")) {
             startAutonomousAgent("User is on YouTube. If on Search Results or Home Feed, tap the video title first to open the Watch Page, then open Comments, type the comment, and tap Send. Request: " + spokenText)
@@ -970,5 +990,6 @@ class JarvisOverlayService : Service() {
         bubbleContainer?.let { try { windowManager?.removeView(it) } catch (_: Exception) {} }
         bubbleContainer = null
         super.onDestroy()
+        com.yogesh.jarvis.features.JarvisVolTriggerHelper.isOverlayRunning = false
     }
 }

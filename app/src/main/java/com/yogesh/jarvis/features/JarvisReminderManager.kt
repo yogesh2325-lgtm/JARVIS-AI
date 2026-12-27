@@ -164,6 +164,9 @@ object JarvisReminderManager {
         val norm = q
             .replace("aadha ghanta", "30 minute")
             .replace("adha ghanta", "30 minute")
+            .replace("एक", "1").replace("दो", "2").replace("तीन", "3").replace("चार", "4")
+            .replace("पांच", "5").replace("पाँच", "5").replace("दस", "10").replace("पंद्रह", "15")
+            .replace("बीस", "20").replace("तीस", "30")
             .replace(Regex("\\b(ek|one)\\b"), "1")
             .replace(Regex("\\b(do|two)\\b"), "2")
             .replace(Regex("\\b(teen|three)\\b"), "3")

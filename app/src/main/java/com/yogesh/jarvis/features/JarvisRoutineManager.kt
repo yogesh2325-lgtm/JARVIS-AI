@@ -26,6 +26,7 @@ object JarvisRoutineManager {
         JarvisRoutine("study", "Study Mode", "MUTE, TIMER_45, SAY:Study Mode ON! Distractions muted aur 45 minute ka focus timer laga diya hai. Best of luck!", true),
         JarvisRoutine("night", "Night Mode", "LOW_VOL, TORCH_OFF, SAY:Good Night! Volume low kar diya hai, aaram se so jao.", true),
         JarvisRoutine("morning", "Morning Mode", "MID_VOL, MORNING_BRIEF", true),
+        JarvisRoutine("silent", "Silent Mode", "MUTE, TORCH_OFF, SAY:Silent Mode ON! Phone mute kar diya hai.", true),
         JarvisRoutine("chill", "Chill Mode", "MAX_VOL, OPEN_YOUTUBE, SAY:Chill Mode ON! YouTube khol diya hai, enjoy karo!", true)
     )
 
@@ -185,10 +186,11 @@ object JarvisRoutineManager {
         if (direct != null) return executeRoutine(context, direct)
 
         val aliasId = when {
-            q.contains("padhai mode") || q.contains("study time") || q.contains("पढ़ाई मोड") -> "study"
-            q.contains("good night") || q.contains("sleep mode") || q.contains("so jao") -> "night"
-            q.contains("good morning") || q.contains("subah mode") -> "morning"
-            q.contains("relax mode") || q.contains("entertainment mode") -> "chill"
+            q.contains("padhai mode") || q.contains("study time") || q.contains("पढ़ाई मोड") || q.contains("स्टडी मोड") -> "study"
+            q.contains("good night") || q.contains("sleep mode") || q.contains("so jao") || q.contains("नाइट मोड") || q.contains("गुड नाइट") -> "night"
+            q.contains("good morning") || q.contains("subah mode") || q.contains("मॉर्निंग मोड") || q.contains("गुड मॉर्निंग") -> "morning"
+            q.contains("relax mode") || q.contains("entertainment mode") || q.contains("चिल मोड") -> "chill"
+            q.contains("silent mode") || q.contains("mute mode") || q.contains("साइलेंट मोड") -> "silent"
             else -> null
         }
         if (aliasId != null) {
