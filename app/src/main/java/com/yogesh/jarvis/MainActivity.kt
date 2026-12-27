@@ -37,6 +37,8 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -157,12 +159,34 @@ fun JarvisMainScreen(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showRoutinesDialog by remember { mutableStateOf(false) }
     var showRemindersDialog by remember { mutableStateOf(false) }
+    var showProfileDialog by remember { mutableStateOf(false) }
+    var showVoiceStudioDialog by remember { mutableStateOf(false) }
+    var customUserName by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisProfileManager.getUserName(context)) }
+    var customAiName by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisProfileManager.getAiName(context)) }
+    var customFooter by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisProfileManager.getFooterCredit(context)) }
+    var bestFriendIdleOn by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisProfileManager.isBestFriendIdleEnabled(context)) }
+    var proactiveNudgeCount by remember { mutableStateOf(0) }
+    var lastProactiveAt by remember { mutableStateOf(0L) }
     var routinesList by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisRoutineManager.getRoutines(context)) }
     var remindersList by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context)) }
     var newRoutineName by remember { mutableStateOf("") }
     var newRoutineActions by remember { mutableStateOf("MUTE, TIMER_30") }
     var newReminderText by remember { mutableStateOf("") }
     var newReminderMins by remember { mutableStateOf("10") }
+    var isRecordingVoice by remember { mutableStateOf(false) }
+    var voiceSpeedVal by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisProfileManager.getVoiceSpeed(context)) }
+    var voicePitchVal by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisProfileManager.getVoicePitch(context)) }
+    var elevenKeyInput by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisVoiceCloneManager.getElevenApiKey(context)) }
+    var elevenVoiceIdInput by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisVoiceCloneManager.getElevenVoiceId(context)) }
+    var clonedVoiceOn by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisVoiceCloneManager.isClonedVoiceEnabled(context)) }
+    var realGreetingOn by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisVoiceCloneManager.isCustomGreetingEnabled(context)) }
+    var voiceStudioStatus by remember { mutableStateOf(if (com.yogesh.jarvis.features.JarvisVoiceCloneManager.hasSample(context)) "Real voice sample saved hai!" else "15-20 sec ki real voice record ya select karo.") }
+    val voiceFilePicker = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val ok = com.yogesh.jarvis.features.JarvisVoiceCloneManager.importAudioUri(context, uri)
+            voiceStudioStatus = if (ok) "Voice file load ho gayi! Ab Test ya Clone karo." else "Audio file load nahi ho paayi."
+        }
+    }
     var volTriggerOn by remember { mutableStateOf(context.getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE).getBoolean("vol_double_click_enabled", true)) }
     var visionPrompt by remember { mutableStateOf("") }
 
@@ -577,6 +601,8 @@ fun JarvisMainScreen(
     fun processCommand(spokenText: String) {
         val clean = spokenText.trim()
         if (clean.isBlank()) return
+        com.yogesh.jarvis.features.JarvisProfileManager.refreshCache(context)
+        proactiveNudgeCount = 0
         val remAns = com.yogesh.jarvis.features.JarvisReminderManager.tryHandleVoice(context, clean)
         if (remAns != null) { remindersList = com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context); reply(remAns); return }
         val rouAns = com.yogesh.jarvis.features.JarvisRoutineManager.tryHandleVoice(context, clean)
@@ -676,17 +702,52 @@ fun JarvisMainScreen(
         )
     }
 
+    LaunchedEffect(Unit) {
+        com.yogesh.jarvis.features.JarvisProfileManager.refreshCache(context)
+        com.yogesh.jarvis.features.JarvisVoiceCloneManager.playStartupGreetingIfEnabled(context)
+    }
+    LaunchedEffect(messages.size, bestFriendIdleOn) {
+        if (!bestFriendIdleOn) return@LaunchedEffect
+        kotlinx.coroutines.delay(28_000L)
+        val nowMs = System.currentTimeMillis()
+        if (bestFriendIdleOn && proactiveNudgeCount < 2 && (nowMs - lastProactiveAt > 55_000L) &&
+            !showSettingsDialog && !showRoutinesDialog && !showRemindersDialog && !showProfileDialog && !showVoiceStudioDialog
+        ) {
+            proactiveNudgeCount++
+            lastProactiveAt = nowMs
+            val u = com.yogesh.jarvis.features.JarvisProfileManager.getUserName(context)
+            val lines = listOf(
+                "Arre " + u + ", ekdam chup-chaap kyun baithe ho? Sab theek hai na?",
+                "Oye " + u + "! Kahan kho gaye? Koi kaam ya baat karni hai toh bolo!",
+                "Itni shaanti kyun hai " + u + "? Bore ho rahe ho toh chalo kuch mazedaar karein!",
+                "Hey " + u + ", sab badhiya? Padhai, masti ya phone ka koi kaam karwana hai?"
+            )
+            reply(lines.random())
+        }
+    }
     if (showSettingsDialog) {
         AlertDialog(
             onDismissRequest = { showSettingsDialog = false },
-            title = { Text("⚙ JARVIS Control Center", fontWeight = FontWeight.Bold) },
+            title = { Text("⚙ " + customAiName + " Control Center", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Button(onClick = { showSettingsDialog = false; showProfileDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("👤 Profile & Name (" + customUserName + ")")
+                    }
+                    Button(onClick = { showSettingsDialog = false; showVoiceStudioDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (clonedVoiceOn) "🎤 Real Voice Clone: ON" else "🎤 Real Voice Studio & Clone")
+                    }
+                    Button(onClick = {
+                        bestFriendIdleOn = !bestFriendIdleOn
+                        com.yogesh.jarvis.features.JarvisProfileManager.setBestFriendIdleEnabled(context, bestFriendIdleOn)
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (bestFriendIdleOn) "💬 Best-Friend Auto Talk: ON" else "💬 Best-Friend Auto Talk: OFF")
+                    }
                     Button(onClick = { routinesList = com.yogesh.jarvis.features.JarvisRoutineManager.getRoutines(context); showSettingsDialog = false; showRoutinesDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("⚡ Voice Routines (${routinesList.size})")
+                        Text("⚡ Voice Routines (" + routinesList.size + ")")
                     }
                     Button(onClick = { remindersList = com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context); showSettingsDialog = false; showRemindersDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("⏰ Talking Reminders (${remindersList.size})")
+                        Text("⏰ Talking Reminders (" + remindersList.size + ")")
                     }
                     Button(onClick = { showSettingsDialog = false; showStudioDialog = true }, modifier = Modifier.fillMaxWidth()) {
                         Text(if (visionAgentOn) "🤖 Vision Agent & Studio: ON" else "🤖 Vision Agent & Studio: OFF")
@@ -695,7 +756,7 @@ fun JarvisMainScreen(
                         Text("👁 Vision Eye (Camera / Screen)")
                     }
                     Button(onClick = { memoriesList = JarvisMemoryManager.getMemories(context); showSettingsDialog = false; showMemoryDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("🧠 Memory Bank (${memoriesList.size})")
+                        Text("🧠 Memory Bank (" + memoriesList.size + ")")
                     }
                     Button(onClick = { showSettingsDialog = false; showApiDialog = true }, modifier = Modifier.fillMaxWidth()) {
                         Text(if (apiKey.isNotBlank()) "🔑 Gemini Brain API: SET" else "🔑 Set Gemini API Key")
@@ -737,6 +798,91 @@ fun JarvisMainScreen(
             confirmButton = { TextButton(onClick = { showSettingsDialog = false }) { Text("CLOSE") } }
         )
     }
+    if (showProfileDialog) {
+        AlertDialog(
+            onDismissRequest = { showProfileDialog = false },
+            title = { Text("👤 Profile & Custom Name", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Koi bhi dost yahan apna naam aur AI ka naam badal sakta hai:")
+                    OutlinedTextField(value = customUserName, onValueChange = { customUserName = it }, label = { Text("Your Name (e.g. Yogesh / Rahul)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = customAiName, onValueChange = { customAiName = it }, label = { Text("AI Assistant Name (e.g. J.A.R.V.I.S)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = customFooter, onValueChange = { customFooter = it }, label = { Text("Bottom Credit (e.g. MADE BY YOGESH)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Button(onClick = {
+                        com.yogesh.jarvis.features.JarvisProfileManager.saveProfile(context, customUserName, customAiName, customFooter)
+                        customUserName = com.yogesh.jarvis.features.JarvisProfileManager.getUserName(context)
+                        customAiName = com.yogesh.jarvis.features.JarvisProfileManager.getAiName(context)
+                        customFooter = com.yogesh.jarvis.features.JarvisProfileManager.getFooterCredit(context)
+                        showProfileDialog = false
+                        reply("Profile save ho gayi! Hello " + customUserName + ", main tumhara " + customAiName + " hoon!")
+                    }, modifier = Modifier.fillMaxWidth()) { Text("SAVE PROFILE") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showProfileDialog = false }) { Text("CLOSE") } }
+        )
+    }
+    if (showVoiceStudioDialog) {
+        AlertDialog(
+            onDismissRequest = { if (isRecordingVoice) { com.yogesh.jarvis.features.JarvisVoiceCloneManager.stopRecording(); isRecordingVoice = false }; showVoiceStudioDialog = false },
+            title = { Text("🎤 Real Voice Clone & Studio", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(voiceStudioStatus)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = {
+                            if (!isRecordingVoice) {
+                                val perm = androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                if (!perm) { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO); voiceStudioStatus = "Pehle Mic permission allow karo." }
+                                else if (com.yogesh.jarvis.features.JarvisVoiceCloneManager.startRecording(context)) { isRecordingVoice = true; voiceStudioStatus = "Recording... 15-20 sec saaf bolo, phir STOP dabao." }
+                                else { voiceStudioStatus = "Recording start nahi hui." }
+                            } else {
+                                com.yogesh.jarvis.features.JarvisVoiceCloneManager.stopRecording()
+                                isRecordingVoice = false
+                                voiceStudioStatus = "Real voice sample save ho gaya! Ab Test ya Clone karo."
+                            }
+                        }, modifier = Modifier.weight(1f)) { Text(if (isRecordingVoice) "⏹ STOP" else "🔴 RECORD") }
+                        Button(onClick = { voiceFilePicker.launch("audio/*") }, modifier = Modifier.weight(1f)) { Text("📁 UPLOAD") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = {
+                            if (!com.yogesh.jarvis.features.JarvisVoiceCloneManager.playSample(context)) voiceStudioStatus = "Pehle voice record ya upload karo."
+                        }, modifier = Modifier.weight(1f)) { Text("▶ TEST SAMPLE") }
+                        Button(onClick = {
+                            realGreetingOn = !realGreetingOn
+                            com.yogesh.jarvis.features.JarvisVoiceCloneManager.setCustomGreetingEnabled(context, realGreetingOn)
+                        }, modifier = Modifier.weight(1f)) { Text(if (realGreetingOn) "👋 Intro: ON" else "👋 Intro: OFF") }
+                    }
+                    Text("Offline Voice Speed (" + String.format("%.2f", voiceSpeedVal) + "x) & Pitch (" + String.format("%.2f", voicePitchVal) + ")", fontWeight = FontWeight.Bold)
+                    Slider(value = voiceSpeedVal, onValueChange = { voiceSpeedVal = it }, valueRange = 0.7f..1.5f)
+                    Slider(value = voicePitchVal, onValueChange = { voicePitchVal = it }, valueRange = 0.65f..1.45f)
+                    Button(onClick = {
+                        com.yogesh.jarvis.features.JarvisProfileManager.saveVoiceTuning(context, voiceSpeedVal, voicePitchVal)
+                        voiceStudioStatus = "Speed & Pitch save ho gaye!"
+                        voiceManager?.speak("Hello " + customUserName + ", meri nayi aawaz kaisi lag rahi hai?")
+                    }, modifier = Modifier.fillMaxWidth()) { Text("SAVE OFFLINE TUNING") }
+                    Text("Full AI Real Voice Clone (ElevenLabs API):", fontWeight = FontWeight.Bold)
+                    OutlinedTextField(value = elevenKeyInput, onValueChange = { elevenKeyInput = it }, label = { Text("ElevenLabs API Key (elevenlabs.io)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = elevenVoiceIdInput, onValueChange = { elevenVoiceIdInput = it }, label = { Text("Cloned Voice ID (Auto-fills on Clone)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Button(onClick = {
+                        voiceStudioStatus = "Real voice clone ho rahi hai (10 sec)..."
+                        com.yogesh.jarvis.features.JarvisVoiceCloneManager.cloneVoiceWithElevenLabs(context, elevenKeyInput, customUserName + "Voice") { ok, msg ->
+                            voiceStudioStatus = msg
+                            if (ok) {
+                                elevenVoiceIdInput = com.yogesh.jarvis.features.JarvisVoiceCloneManager.getElevenVoiceId(context)
+                                clonedVoiceOn = true
+                            }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("✨ CLONE MY REAL VOICE") }
+                    Button(onClick = {
+                        clonedVoiceOn = !clonedVoiceOn
+                        com.yogesh.jarvis.features.JarvisVoiceCloneManager.saveElevenConfig(context, elevenKeyInput, elevenVoiceIdInput, clonedVoiceOn)
+                        voiceStudioStatus = if (clonedVoiceOn) "Real Cloned Voice ON!" else "Standard Fast Voice ON!"
+                    }, modifier = Modifier.fillMaxWidth()) { Text(if (clonedVoiceOn) "✅ Use Cloned Voice: ON" else "Use Cloned Voice: OFF") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { if (isRecordingVoice) { com.yogesh.jarvis.features.JarvisVoiceCloneManager.stopRecording(); isRecordingVoice = false }; showVoiceStudioDialog = false }) { Text("DONE") } }
+        )
+    }
     if (showRoutinesDialog) {
         AlertDialog(
             onDismissRequest = { showRoutinesDialog = false },
@@ -750,7 +896,7 @@ fun JarvisMainScreen(
                                 remindersList = com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context)
                                 showRoutinesDialog = false
                                 reply(out)
-                            }, modifier = Modifier.weight(1f)) { Text("▶ ${r.name}") }
+                            }, modifier = Modifier.weight(1f)) { Text("▶ " + r.name) }
                             if (!r.isDefault) {
                                 TextButton(onClick = {
                                     com.yogesh.jarvis.features.JarvisRoutineManager.deleteRoutine(context, r.id)
@@ -1073,7 +1219,7 @@ fun JarvisMainScreen(
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("BAT $batteryPct%", color = aColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text("J.A.R.V.I.S", color = pColor, fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = 5.sp)
+                Text(customAiName, color = pColor, fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = 5.sp)
                 Text(timeNow, color = aColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
 
@@ -1195,7 +1341,7 @@ fun JarvisMainScreen(
             }
 
             Spacer(modifier = Modifier.height(4.dp))
-            Text("MADE BY YOGESH", color = pColor.copy(alpha = 0.7f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 3.sp)
+            Text(customFooter, color = pColor.copy(alpha = 0.7f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 3.sp)
         }
     }
 }

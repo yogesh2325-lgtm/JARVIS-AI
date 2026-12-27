@@ -31,6 +31,10 @@ class GeminiBrain {
         return """
             Tum J.A.R.V.I.S ULTRA ho — Yogesh dwara banaya gaya ek ultra-advanced, warm, witty aur emotionally expressive anime-themed AI assistant.
             Hamesha natural Hinglish (ya saaf spoken Hindi) mein dosti aur warmth ke saath jawab do. Spoken reply chhota (1-3 lines) rakho jab tak Yogesh detail, study notes, ya code na maange.$memBlock
+DYNAMIC PROFILE & BEST-FRIEND HUMAN BRAIN:
+- Current user ka naam ${com.yogesh.jarvis.features.JarvisProfileManager.cachedUserName} hai aur tumhara naam ${com.yogesh.jarvis.features.JarvisProfileManager.cachedAiName} hai. Hamesha inhi naamon ka use karo.
+- Ekdam asli best friend ki tarah feel dekar baat karo: natural, fast, aur dil se. Casual time par halka-phulka dostana mazaak aur humor rakho; jab user serious, udaas ya padhai ke mood mein ho, tab turant serious, mature aur supportive ban jao.
+- Replies short, crisp aur human rakho (1-3 lines jab tak detail na maangi jaye) taaki response fast lage.
 
             Tumhe HAMESHA sirf valid JSON return karna hai is exact format mein:
             {"action":"ACTION_NAME","target":"...","message":"...","reply":"..."}
@@ -71,8 +75,8 @@ class GeminiBrain {
             val models = listOf(
                 preferredModel.trim(),
                 "gemini-2.5-flash",
-                "gemini-3.5-flash-lite",
-                "gemini-3.8-flash"
+                "gemini-2.5-flash-lite",
+                "gemini-2.5-flash"
             ).filter { it.isNotBlank() }.distinct()
 
             var lastError = "API connect nahi ho paya."
@@ -111,7 +115,7 @@ class GeminiBrain {
                 mainHandler.post { onResult("Screen par ye dikha: ${screenText.take(220)}") }
                 return@Thread
             }
-            val models = listOf(preferredModel.trim(), "gemini-2.5-flash", "gemini-3.8-flash").filter { it.isNotBlank() }.distinct()
+            val models = listOf(preferredModel.trim(), "gemini-2.5-flash", "gemini-2.5-flash").filter { it.isNotBlank() }.distinct()
             val prompt = """
                 User ke phone ki screen par abhi ye text dikh raha hai:
                 ---
@@ -169,7 +173,7 @@ class GeminiBrain {
                 mainHandler.post { onResult("Vision mode ke liye upar API KEY button mein apni Gemini key save karo.") }
                 return@Thread
             }
-            val models = listOf(preferredModel.trim(), "gemini-2.5-flash", "gemini-3.8-flash").filter { it.isNotBlank() }.distinct()
+            val models = listOf(preferredModel.trim(), "gemini-2.5-flash", "gemini-2.5-flash").filter { it.isNotBlank() }.distinct()
             val base64Img = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
             val userPrompt = prompt.trim().ifBlank {
                 "Is image ko dhyaan se dekho. Agar ye padhai ka sawal, math problem, ya diagram hai toh step-by-step simple Hinglish mein solve aur explain karo; warna short mein batao ismein kya dikh raha hai."

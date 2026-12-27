@@ -97,9 +97,8 @@ object JarvisReminderManager {
         }
     }
 
-    fun formatTime(millis: Long): String {
-        return SimpleDateFormat("hh:mm a, dd MMM", Locale.getDefault()).format(Date(millis))
-    }
+    fun formatTime(millis: Long): String =
+        SimpleDateFormat("hh:mm a, dd MMM", Locale.getDefault()).format(Date(millis))
 
     private fun scheduleAlarm(context: Context, rem: JarvisReminder) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
@@ -109,10 +108,7 @@ object JarvisReminderManager {
             putExtra("REMINDER_MSG", rem.message)
         }
         val pi = PendingIntent.getBroadcast(
-            context,
-            rem.id,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            context, rem.id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -133,14 +129,9 @@ object JarvisReminderManager {
 
     private fun cancelAlarm(context: Context, id: Int) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val intent = Intent(context, JarvisReminderReceiver::class.java).apply {
-            action = ACTION_FIRE_REMINDER
-        }
+        val intent = Intent(context, JarvisReminderReceiver::class.java).apply { action = ACTION_FIRE_REMINDER }
         val pi = PendingIntent.getBroadcast(
-            context,
-            id,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         try { am.cancel(pi) } catch (_: Exception) {}
     }
@@ -148,32 +139,29 @@ object JarvisReminderManager {
     fun tryHandleVoice(context: Context, spokenText: String): String? {
         val raw = spokenText.trim()
         val q = raw.lowercase(Locale.getDefault())
+        val uName = JarvisProfileManager.getUserName(context)
 
         val isReminderQuery = listOf(
             "remind", "reminder", "yaad dila", "yaad dilao", "yaad dilana",
             "याद दिला", "रिमाइंडर", "timer lagao", "timer set"
         ).any { q.contains(it) }
-
         if (!isReminderQuery) return null
 
-        // List reminders
         if (listOf("batao", "list", "dikhao", "kitne", "show", "kaun", "kya hai").any { q.contains(it) } &&
             !q.contains("baad") && !q.contains("baje") && !q.contains("minute") && !q.contains("min")
         ) {
             val active = getActiveReminders(context)
-            if (active.isEmpty()) return "Abhi koi active reminder set nahi hai."
+            if (active.isEmpty()) return "Abhi koi active reminder set nahi hai, $uName."
             val summary = active.take(4).joinToString("; ") { "${it.message} (${formatTime(it.triggerAtMillis)})" }
             return "Tumhare ${active.size} active reminders hain: $summary"
         }
 
-        // Clear all reminders
         if (listOf("delete", "clear", "hatao", "cancel", "sab band").any { q.contains(it) }) {
             clearAll(context)
-            return "Saare reminders delete kar diye hain."
+            return "Saare reminders hata diye hain, $uName."
         }
 
-        // Normalize common spoken number words
-        var norm = q
+        val norm = q
             .replace("aadha ghanta", "30 minute")
             .replace("adha ghanta", "30 minute")
             .replace(Regex("\\b(ek|one)\\b"), "1")
@@ -188,7 +176,6 @@ object JarvisReminderManager {
 
         var triggerAt: Long? = null
 
-        // 1. Relative time (e.g., 10 minute baad / 2 ghante baad / 30 second)
         val relMatch = Regex("(\\d+)\\s*(second|sec|sekend|सेकंड|minute|min|mint|मिनट|ghante|ghanta|hour|hr|घंटे|घंटा)").find(norm)
         if (relMatch != null) {
             val amount = relMatch.groupValues[1].toLongOrNull() ?: 5L
@@ -201,7 +188,6 @@ object JarvisReminderManager {
             triggerAt = System.currentTimeMillis() + (amount * mult)
         }
 
-        // 2. Clock time (e.g., shaam 7 baje / 6:30 am / rat 10 baje)
         if (triggerAt == null) {
             val clockMatch = Regex("(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm|a\\.m\\.|p\\.m\\.|baje|बजे)").find(norm)
             if (clockMatch != null) {
@@ -213,24 +199,18 @@ object JarvisReminderManager {
                 val isAm = tag.startsWith("a") || norm.contains("subah") || norm.contains("morning")
                 if (isPm && hr in 1..11) hr += 12
                 if (isAm && hr == 12) hr = 0
-
                 val cal = Calendar.getInstance().apply {
                     set(Calendar.HOUR_OF_DAY, hr.coerceIn(0, 23))
                     set(Calendar.MINUTE, min.coerceIn(0, 59))
                     set(Calendar.SECOND, 0)
                     set(Calendar.MILLISECOND, 0)
                 }
-                if (cal.timeInMillis <= System.currentTimeMillis() + 5000L) {
-                    cal.add(Calendar.DAY_OF_YEAR, 1)
-                }
+                if (cal.timeInMillis <= System.currentTimeMillis() + 5000L) cal.add(Calendar.DAY_OF_YEAR, 1)
                 triggerAt = cal.timeInMillis
             }
         }
 
-        if (triggerAt == null) {
-            // Default 5 min if user just said "reminder lagao X" without time
-            triggerAt = System.currentTimeMillis() + 5 * 60_000L
-        }
+        if (triggerAt == null) triggerAt = System.currentTimeMillis() + 5 * 60_000L
 
         val cleanedMsg = raw
             .replace(Regex("(?i)(hey|ok|hi)?\\s*(jarvis|jarvish)\\b"), "")
@@ -242,6 +222,6 @@ object JarvisReminderManager {
             .ifBlank { "Tumhara scheduled task" }
 
         val saved = addReminder(context, cleanedMsg, triggerAt)
-        return "Done Yogesh! Reminder set ho gaya hai (${formatTime(saved.triggerAtMillis)}): ${saved.message}. Time par main bolkar yaad dila dunga!"
+        return "Done $uName! Reminder set (${formatTime(saved.triggerAtMillis)}): ${saved.message}. Time par bolkar yaad dila dunga!"
     }
 }

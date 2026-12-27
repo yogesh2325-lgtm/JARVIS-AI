@@ -33,6 +33,7 @@ class JarvisVoiceManager(
                 try {
                     configureBestHindiVoice(tts)
                     applyUserVoiceSettings(context, tts)
+                com.yogesh.jarvis.features.JarvisProfileManager.applyCustomSpeedPitch(context, tts)
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) { mainHandler.post { onSpeakingStateChanged(true) } }
                         override fun onDone(utteranceId: String?) { mainHandler.post { onSpeakingStateChanged(false) } }
@@ -141,6 +142,18 @@ class JarvisVoiceManager(
     }
 
     fun speak(text: String) {
+        if (text.isNotBlank() && com.yogesh.jarvis.features.JarvisVoiceCloneManager.isClonedVoiceReady(context)) {
+            com.yogesh.jarvis.features.JarvisVoiceCloneManager.speakWithClonedVoice(context, text) {
+                mainHandler.post {
+                    if (isTtsReady) {
+                        applyUserVoiceSettings(context, tts)
+                        com.yogesh.jarvis.features.JarvisProfileManager.applyCustomSpeedPitch(context, tts)
+                        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_fb")
+                    }
+                }
+            }
+            return
+        }
         mainHandler.post {
             if (isTtsReady && text.isNotBlank()) {
                 applyUserVoiceSettings(context, tts)

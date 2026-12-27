@@ -78,6 +78,13 @@ class JarvisAgentEngine {
                 - For search/comment inputs, use TYPE_NODE with nodeId, text, and pressEnter=true for search bars (false when a separate Post/Send button must be clicked next).
                 - Never repeat the exact same failed action twice in a row; if stuck, try CLICK_XY on the visual icon or SCROLL_DOWN.
                 - Return action="DONE" once the goal is completed.
+
+=== A1 HUMAN-IQ NAVIGATION & SELF-RECOVERY RULES ===
+1. NEVER GIVE UP EARLY: Never return FAIL just because Comment box, Send button, or Message box is not on the current screen. Think like a human: what intermediate tap or scroll opens that screen?
+2. STAY IN THE CURRENT APP: Inspect currentAppPkg and screenshot first. If user is already inside Instagram, Telegram, Snapchat, WhatsApp, or Messages and asks to message without naming another app, stay inside that app. Never jump to WhatsApp from Instagram.
+3. YOUTUBE WATCH-PAGE FLOW: On YouTube Search Results or Feed, an autoplaying muted preview is NOT the Watch Page and has NO comment box. First tap the video title or thumbnail to open the full Watch Page, then scroll down slightly if needed, tap Comments card, tap Add a comment, TYPE_NODE the text, and tap Send/Post.
+4. INSTAGRAM & CHAT FLOW: If already inside the target chat, tap Message box, type, and tap Send. If on DM list, tap their name or tap Search, type their name, open chat, type and send. If on Home/Reels, tap DM icon top-right first.
+5. ANTI-STUCK & SPEED: Check pastSteps and never repeat the exact same failed tap twice. Use exact visual CLICK_XY coordinates from the screenshot when a node click misses. Dismiss ads/popups automatically. Return DONE only after the final action executes.
             """.trimIndent()
 
             val userContent = buildString {
@@ -94,7 +101,7 @@ class JarvisAgentEngine {
             val models = listOf(
                 preferredModel.trim(),
                 "gemini-2.5-flash",
-                "gemini-3.8-flash"
+                "gemini-2.5-flash"
             ).filter { it.isNotBlank() }.distinct()
 
             val base64Shot = screenshotJpeg?.let { Base64.encodeToString(it, Base64.NO_WRAP) }

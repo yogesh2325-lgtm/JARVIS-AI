@@ -63,6 +63,9 @@ object CommandRouter {
             .trim()
         val msg = match.groupValues[2].trim()
         if (rawContact.length in 2..32 && msg.isNotBlank()) {
+            if (q.contains("instagram") || q.contains("insta") || q.contains("इंस्टा") || q.contains("telegram") || q.contains("snapchat")) {
+                return BrainResponse("AGENT_TASK", message = "Send message '" + msg + "' to " + rawContact + " as requested: " + q)
+            }
             return BrainResponse("WHATSAPP_TEXT", target = rawContact, message = msg)
         }
         return null
@@ -93,17 +96,17 @@ object CommandRouter {
         val matchedActions = actionSignals.count { q.contains(it) }
         val isCurrentScreenOnly = q.contains("is video") || q.contains("ye video") || q.contains("this video") || q.contains("is reel") || q.contains("ye reel")
         val hasMultiTarget = !isCurrentScreenOnly && listOf(
-            "latest", "new video", "first video", "pehli video", "channel",
-            "ki video", "ka video", "ke video", "ki reel", "ka reel",
-            "khol kar", "kholkar", "search kar", "ja kar", "jakar",
-            "play store", "flipkart", "amazon", "profile", "status", "story"
+            "latest", "लेटेस्ट", "new video", "नई वीडियो", "first video", "pehli video", "पहली वीडियो",
+            "channel", "चैनल", "ki video", "ka video", "ke video", "की वीडियो", "का वीडियो",
+            "ki reel", "ka reel", "khol kar", "kholkar", "खोलकर", "खोल कर",
+            "search kar", "सर्च कर", "ja kar", "jakar", "जाकर", "play store", "flipkart", "amazon", "profile", "story"
         ).any { q.contains(it) }
         val hasAppAndAction = !isCurrentScreenOnly &&
             (q.contains("youtube") || q.contains("यूट्यूब") || q.contains("instagram") || q.contains("इंस्टा") || q.contains("whatsapp") || q.contains("chrome") || q.contains("google")) &&
-            (q.contains("comment") || q.contains("कमेंट") || q.contains("like") || q.contains("subscribe") || q.contains("latest") || q.contains("first") || q.contains("pehli") || q.contains("chalao") || q.contains("play") || q.contains("send") || q.contains("bhejo"))
+            (q.contains("comment") || q.contains("कमेंट") || q.contains("like") || q.contains("लाइक") || q.contains("subscribe") || q.contains("सब्सक्राइब") || q.contains("latest") || q.contains("लेटेस्ट") || q.contains("खोलकर") || q.contains("chalao") || q.contains("चलाओ") || q.contains("play") || q.contains("send") || q.contains("bhejo") || q.contains("भेजो"))
         return (hasMultiConnector && matchedActions >= 2) ||
             (matchedActions >= 2) ||
-            (hasMultiTarget && (matchedActions >= 1 || q.contains("chalao") || q.contains("play") || q.contains("bhejo") || q.contains("send"))) ||
+            (hasMultiTarget && (matchedActions >= 1 || q.contains("chalao") || q.contains("चलाओ") || q.contains("play") || q.contains("bhejo") || q.contains("भेजो") || q.contains("send") || q.contains("hello") || q.contains("हेलो"))) ||
             hasAppAndAction ||
             q.contains("follow") || q.contains("फॉलो") || q.contains("subscribe") || q.contains("सब्सक्राइब") ||
             (q.contains("instagram") && (q.contains("search") || q.contains("सर्च") || q.contains("comment") || q.contains("कमेंट")))

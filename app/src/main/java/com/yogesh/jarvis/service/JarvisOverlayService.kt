@@ -192,6 +192,16 @@ class JarvisOverlayService : Service() {
     }
 
     private fun speakBg(text: String) {
+        if (text.isNotBlank() && com.yogesh.jarvis.features.JarvisVoiceCloneManager.isClonedVoiceReady(this)) {
+            com.yogesh.jarvis.features.JarvisVoiceCloneManager.speakWithClonedVoice(this, text) {
+                mainHandler.post {
+                    com.yogesh.jarvis.features.JarvisProfileManager.applyCustomSpeedPitch(this, tts)
+                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_bg_fb")
+                }
+            }
+            return
+        }
+        com.yogesh.jarvis.features.JarvisProfileManager.applyCustomSpeedPitch(this, tts)
         mainHandler.post {
             if (text.isBlank()) { resetToStandby(); return@post }
             voskWakeEngine.stop()
@@ -451,11 +461,45 @@ class JarvisOverlayService : Service() {
 
     private fun processBackgroundCommand(spokenText: String) {
         val activePkg = JarvisHandsService.instance?.getCurrentAppPackage() ?: ""
+        com.yogesh.jarvis.features.JarvisProfileManager.refreshCache(this)
         val remAns = com.yogesh.jarvis.features.JarvisReminderManager.tryHandleVoice(this, spokenText)
         if (remAns != null) { speakBg(remAns); return }
         val rouAns = com.yogesh.jarvis.features.JarvisRoutineManager.tryHandleVoice(this, spokenText)
         if (rouAns != null) { speakBg(rouAns); return }
+        val livePkg = JarvisHandsService.instance?.rootInActiveWindow?.packageName?.toString() ?: ""
+        val curApp = if (livePkg.isNotBlank() && !livePkg.contains("yogesh.jarvis") && !livePkg.contains("systemui")) livePkg else (activePkg ?: "")
+        val lowSpoken = spokenText.lowercase(java.util.Locale.getDefault())
+        val wantsScreenLook = (lowSpoken.contains("screen") || lowSpoken.contains("स्क्रीन")) &&
+            (lowSpoken.contains("kya") || lowSpoken.contains("क्या") || lowSpoken.contains("dekho") || lowSpoken.contains("देखो") || lowSpoken.contains("batao") || lowSpoken.contains("बताओ") || lowSpoken.contains("samjhao") || lowSpoken.contains("समझाओ") || lowSpoken.contains("chal raha") || lowSpoken.contains("चल रहा") || lowSpoken.contains("explain"))
+        if (wantsScreenLook) {
+            val handsNow = JarvisHandsService.instance
+            if (handsNow == null) { speakBg("Screen dekhne ke liye Settings se Autonomous Hands ON karo."); return }
+            val keyNow = getSharedPreferences("jarvis_ultra_prefs", android.content.Context.MODE_PRIVATE).getString("gemini_api_key", "") ?: ""
+            val uiTxt = com.yogesh.jarvis.features.JarvisScreenLooker.extractNodeText(handsNow.rootInActiveWindow)
+            speakBg("Dekh raha hoon screen par kya chal raha hai...")
+            val runLook: (ByteArray?) -> Unit = { jpg ->
+                com.yogesh.jarvis.features.JarvisScreenLooker.describeScreen(this, keyNow, curApp, uiTxt, jpg, spokenText) { ans ->
+                    mainHandler.post { speakBg(ans) }
+                }
+            }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                ScreenCaptureHelper.captureJpeg(handsNow) { jpg -> runLook(jpg) }
+            } else { runLook(null) }
+            return
+        }
         val fast = CommandRouter.tryFastPath(spokenText, activePkg)
+        val inOtherChatApp = curApp.contains("instagram") || curApp.contains("telegram") || curApp.contains("snapchat") || curApp.contains("facebook.orca") || curApp.contains("messaging") || curApp.contains("mms") || curApp.contains("twitter") || curApp.contains("discord")
+        val wantsWhatsApp = lowSpoken.contains("whatsapp") || lowSpoken.contains("व्हाट्सएप") || lowSpoken.contains("वाट्सएप")
+        val wantsCall = lowSpoken.contains("call") || lowSpoken.contains("कॉल") || lowSpoken.contains("phone lagao")
+        val wantsChatAction = lowSpoken.contains("msg") || lowSpoken.contains("message") || lowSpoken.contains("मैसेज") || lowSpoken.contains("reply") || lowSpoken.contains("रिप्लाई") || lowSpoken.contains("bhejo") || lowSpoken.contains("भेजो") || lowSpoken.contains("likho") || lowSpoken.contains("send") || lowSpoken.contains("dm") || lowSpoken.contains("chat")
+        if (inOtherChatApp && !wantsWhatsApp && !wantsCall && (fast?.action == "WHATSAPP_TEXT" || wantsChatAction)) {
+            startAutonomousAgent("User is ALREADY inside app (" + curApp + "). Do NOT open WhatsApp. Stay inside " + curApp + " and complete this directly: " + spokenText)
+            return
+        }
+        if (fast?.action == "YOUTUBE_COMMENT" && curApp.contains("youtube")) {
+            startAutonomousAgent("User is on YouTube. If on Search Results or Home Feed, tap the video title first to open the Watch Page, then open Comments, type the comment, and tap Send. Request: " + spokenText)
+            return
+        }
         if (fast != null) { executeBackgroundAction(fast); return }
 
         val prefs = getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE)
@@ -789,7 +833,7 @@ class JarvisOverlayService : Service() {
         if (!isAgentRunning || isDestroyed) return
         val hands = JarvisHandsService.instance
         if (hands == null) { stopAutonomousAgent("Hands service disconnect ho gayi."); return }
-        if (agentStepIndex >= 14) { stopAutonomousAgent("Task steps complete ho gaye Yogesh!"); return }
+        if (agentStepIndex >= 24) { stopAutonomousAgent("Task steps complete ho gaye Yogesh!"); return }
         agentStepIndex++
 
         val prefs = getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE)

@@ -23,8 +23,8 @@ object JarvisRoutineManager {
     private const val KEY = "custom_routines_v1"
 
     private fun defaultRoutines(): List<JarvisRoutine> = listOf(
-        JarvisRoutine("study", "Study Mode", "MUTE, TIMER_45, SAY:Study Mode ON! Distractions muted aur 45 minute ka focus timer set kar diya hai. All the best Yogesh!", true),
-        JarvisRoutine("night", "Night Mode", "LOW_VOL, TORCH_OFF, SAY:Good Night Yogesh! Volume low kar diya hai. Aaram se so jao, kal milte hain.", true),
+        JarvisRoutine("study", "Study Mode", "MUTE, TIMER_45, SAY:Study Mode ON! Distractions muted aur 45 minute ka focus timer laga diya hai. Best of luck!", true),
+        JarvisRoutine("night", "Night Mode", "LOW_VOL, TORCH_OFF, SAY:Good Night! Volume low kar diya hai, aaram se so jao.", true),
         JarvisRoutine("morning", "Morning Mode", "MID_VOL, MORNING_BRIEF", true),
         JarvisRoutine("chill", "Chill Mode", "MAX_VOL, OPEN_YOUTUBE, SAY:Chill Mode ON! YouTube khol diya hai, enjoy karo!", true)
     )
@@ -87,6 +87,7 @@ object JarvisRoutineManager {
     }
 
     fun executeRoutine(context: Context, routine: JarvisRoutine): String {
+        val uName = JarvisProfileManager.getUserName(context)
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         var customSpeech: String? = null
         val doneSteps = mutableListOf<String>()
@@ -98,7 +99,7 @@ object JarvisRoutineManager {
                     try {
                         am?.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
                         am?.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 0, 0)
-                        doneSteps.add("Sound muted")
+                        doneSteps.add("Muted")
                     } catch (_: Exception) {}
                 }
                 upper == "LOW_VOL" -> {
@@ -157,15 +158,14 @@ object JarvisRoutineManager {
                     val bat = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
                     val remCount = JarvisReminderManager.getActiveReminders(context).size
                     val batText = if (bat > 0) "Battery $bat percent hai." else ""
-                    customSpeech = "Good Morning Yogesh! Abhi $timeStr baj rahe hain. $batText Aaj ke $remCount active reminders hain. Chalo aaj ka din solid banate hain!"
+                    customSpeech = "Good Morning $uName! Abhi $timeStr baj rahe hain. $batText Aaj ke $remCount active reminders hain. Chalo din solid banate hain!"
                 }
                 upper.startsWith("SAY:") -> {
                     customSpeech = step.substringAfter(":").trim()
                 }
             }
         }
-
-        return customSpeech ?: "${routine.name} chalu kar diya hai (${doneSteps.joinToString(", ")})."
+        return customSpeech ?: "${routine.name} ON kar diya hai, $uName (${doneSteps.joinToString(", ")})."
     }
 
     private fun launchApp(context: Context, pkg: String) {
@@ -181,12 +181,9 @@ object JarvisRoutineManager {
     fun tryHandleVoice(context: Context, spokenText: String): String? {
         val q = spokenText.trim().lowercase(Locale.getDefault())
         val routines = getRoutines(context)
-
-        // Direct name match
         val direct = routines.firstOrNull { q.contains(it.name.lowercase(Locale.getDefault())) }
         if (direct != null) return executeRoutine(context, direct)
 
-        // Built-in Hinglish aliases
         val aliasId = when {
             q.contains("padhai mode") || q.contains("study time") || q.contains("पढ़ाई मोड") -> "study"
             q.contains("good night") || q.contains("sleep mode") || q.contains("so jao") -> "night"
