@@ -59,6 +59,7 @@ class JarvisNotificationService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        com.yogesh.jarvis.features.JarvisNotificationReplyManager.captureNotification(sbn)
         if (sbn == null) return
         val pkg = sbn.packageName?.lowercase() ?: return
         val isMessagingApp = pkg.contains("whatsapp") || pkg.contains("messaging") || pkg.contains("mms") || pkg.contains("sms")

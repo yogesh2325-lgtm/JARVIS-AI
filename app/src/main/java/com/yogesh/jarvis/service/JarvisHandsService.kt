@@ -53,6 +53,7 @@ class JarvisHandsService : AccessibilityService() {
     }
 
     override fun onServiceConnected() {
+        com.yogesh.jarvis.features.JarvisVolTriggerHelper.ensureKeyFilterFlag(this)
         super.onServiceConnected()
         instance = this
         isConnected = true
@@ -189,47 +190,8 @@ class JarvisHandsService : AccessibilityService() {
         holdVolRunnable = null
     }
 
-    override fun onKeyEvent(event: KeyEvent?): Boolean {
-        if (event != null && event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && getSharedPreferences("jarvis_ultra_prefs", android.content.Context.MODE_PRIVATE).getBoolean("vol_double_click_enabled", true)) {
-            when (event.action) {
-                KeyEvent.ACTION_DOWN -> {
-                    if (event.repeatCount > 0) return true
-                    volKeyDown = true
-                    val now = System.currentTimeMillis()
-                    if (now - lastVolDownTime in 40L..340L) {
-                        lastVolDownTime = 0L
-                        clearVolumeCallbacks()
-                        val svc = Intent(this, JarvisOverlayService::class.java).apply {
-                            action = JarvisOverlayService.ACTION_OPEN_MIC
-                        }
-                        try {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc)
-                            else startService(svc)
-                        } catch (_: Exception) {}
-                        return true
-                    }
-                    lastVolDownTime = now
-                    clearVolumeCallbacks()
-                    val single = Runnable { lowerVolumeOneStep(); singleVolRunnable = null }
-                    singleVolRunnable = single
-                    handler.postDelayed(single, 340L)
-                    val hold = object : Runnable {
-                        override fun run() {
-                            if (volKeyDown) { lowerVolumeOneStep(); handler.postDelayed(this, 130L) }
-                        }
-                    }
-                    holdVolRunnable = hold
-                    handler.postDelayed(hold, 450L)
-                    return true
-                }
-                KeyEvent.ACTION_UP -> {
-                    volKeyDown = false
-                    holdVolRunnable?.let { handler.removeCallbacks(it) }
-                    holdVolRunnable = null
-                    return true
-                }
-            }
-        }
+    override fun onKeyEvent(event: android.view.KeyEvent?): Boolean {
+        if (com.yogesh.jarvis.features.JarvisVolTriggerHelper.handleKeyEvent(this, event)) return true
         return super.onKeyEvent(event)
     }
 

@@ -466,6 +466,12 @@ class JarvisOverlayService : Service() {
         if (remAns != null) { speakBg(remAns); return }
         val rouAns = com.yogesh.jarvis.features.JarvisRoutineManager.tryHandleVoice(this, spokenText)
         if (rouAns != null) { speakBg(rouAns); return }
+        val notifReplyAns = com.yogesh.jarvis.features.JarvisNotificationReplyManager.tryHandleReplyVoice(this, spokenText)
+        if (notifReplyAns != null) { speakBg(notifReplyAns); return }
+        if (com.yogesh.jarvis.features.JarvisConnectorManager.tryHandleConnectorVoice(this, spokenText) { ans -> speakBg(ans) }) {
+            speakBg("Direct Connector par kaam bhej diya hai...")
+            return
+        }
         val livePkg = JarvisHandsService.instance?.rootInActiveWindow?.packageName?.toString() ?: ""
         val curApp = if (livePkg.isNotBlank() && !livePkg.contains("yogesh.jarvis") && !livePkg.contains("systemui")) livePkg else (activePkg ?: "")
         val lowSpoken = spokenText.lowercase(java.util.Locale.getDefault())

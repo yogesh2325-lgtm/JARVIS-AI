@@ -161,6 +161,11 @@ fun JarvisMainScreen(
     var showRemindersDialog by remember { mutableStateOf(false) }
     var showProfileDialog by remember { mutableStateOf(false) }
     var showVoiceStudioDialog by remember { mutableStateOf(false) }
+    var showConnectorsDialog by remember { mutableStateOf(false) }
+    var connUrlInput by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisConnectorManager.getWebhookUrl(context)) }
+    var connTokenInput by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisConnectorManager.getAuthToken(context)) }
+    var connEnabled by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisConnectorManager.isEnabled(context)) }
+    var connStatus by remember { mutableStateOf(if (com.yogesh.jarvis.features.JarvisConnectorManager.isReady(context)) "Cloud Connector Active hai!" else "n8n / Render / Auto-Video Webhook URL jodo.") }
     var customUserName by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisProfileManager.getUserName(context)) }
     var customAiName by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisProfileManager.getAiName(context)) }
     var customFooter by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisProfileManager.getFooterCredit(context)) }
@@ -607,6 +612,12 @@ fun JarvisMainScreen(
         if (remAns != null) { remindersList = com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context); reply(remAns); return }
         val rouAns = com.yogesh.jarvis.features.JarvisRoutineManager.tryHandleVoice(context, clean)
         if (rouAns != null) { remindersList = com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context); reply(rouAns); return }
+        val notifReplyAns = com.yogesh.jarvis.features.JarvisNotificationReplyManager.tryHandleReplyVoice(context, clean)
+        if (notifReplyAns != null) { reply(notifReplyAns); return }
+        if (com.yogesh.jarvis.features.JarvisConnectorManager.tryHandleConnectorVoice(context, clean) { ans -> reply(ans) }) {
+            reply("Direct Connector par kaam bhej diya hai...")
+            return
+        }
         val fast = CommandRouter.tryFastPath(clean, "")
         if (fast != null) { executeBrainAction(fast); return }
 
@@ -728,74 +739,79 @@ fun JarvisMainScreen(
     if (showSettingsDialog) {
         AlertDialog(
             onDismissRequest = { showSettingsDialog = false },
-            title = { Text("⚙ " + customAiName + " Control Center", fontWeight = FontWeight.Bold) },
+            title = { Text("⚙ " + customAiName + " Settings", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Button(onClick = { showSettingsDialog = false; showProfileDialog = true }, modifier = Modifier.fillMaxWidth()) {
                         Text("👤 Profile & Name (" + customUserName + ")")
                     }
                     Button(onClick = { showSettingsDialog = false; showVoiceStudioDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (clonedVoiceOn) "🎤 Real Voice Clone: ON" else "🎤 Real Voice Studio & Clone")
+                        Text(if (clonedVoiceOn) "🎤 Voice Studio (Clone ON)" else "🎤 Voice Studio & Clone")
                     }
-                    Button(onClick = {
-                        bestFriendIdleOn = !bestFriendIdleOn
-                        com.yogesh.jarvis.features.JarvisProfileManager.setBestFriendIdleEnabled(context, bestFriendIdleOn)
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (bestFriendIdleOn) "💬 Best-Friend Auto Talk: ON" else "💬 Best-Friend Auto Talk: OFF")
+                    Button(onClick = { showSettingsDialog = false; showConnectorsDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (connEnabled) "🔗 Direct Connectors: ON" else "🔗 Direct Connectors (Auto-Video / Cloud)")
                     }
-                    Button(onClick = { routinesList = com.yogesh.jarvis.features.JarvisRoutineManager.getRoutines(context); showSettingsDialog = false; showRoutinesDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("⚡ Voice Routines (" + routinesList.size + ")")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = { routinesList = com.yogesh.jarvis.features.JarvisRoutineManager.getRoutines(context); showSettingsDialog = false; showRoutinesDialog = true }, modifier = Modifier.weight(1f)) { Text("⚡ Routines") }
+                        Button(onClick = { remindersList = com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context); showSettingsDialog = false; showRemindersDialog = true }, modifier = Modifier.weight(1f)) { Text("⏰ Reminders") }
                     }
-                    Button(onClick = { remindersList = com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context); showSettingsDialog = false; showRemindersDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("⏰ Talking Reminders (" + remindersList.size + ")")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = { showSettingsDialog = false; showApiDialog = true }, modifier = Modifier.weight(1f)) { Text(if (apiKey.isNotBlank()) "🔑 API: ON" else "🔑 API Key") }
+                        Button(onClick = { showSettingsDialog = false; showThemeDialog = true }, modifier = Modifier.weight(1f)) { Text("🎨 Theme") }
                     }
-                    Button(onClick = { showSettingsDialog = false; showStudioDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (visionAgentOn) "🤖 Vision Agent & Studio: ON" else "🤖 Vision Agent & Studio: OFF")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = { showSettingsDialog = false; openAccessibilitySettings() }, modifier = Modifier.weight(1f)) { Text(if (handsReady) "🖐 Hands: ON" else "🖐 Hands: OFF") }
+                        Button(onClick = { toggleNotificationReader() }, modifier = Modifier.weight(1f)) { Text(if (notifReaderOn) "🔔 Reply: ON" else "🔔 Reply: OFF") }
                     }
-                    Button(onClick = { showSettingsDialog = false; showVisionDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("👁 Vision Eye (Camera / Screen)")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = {
+                            volTriggerOn = !volTriggerOn
+                            context.getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE).edit().putBoolean("vol_double_click_enabled", volTriggerOn).apply()
+                        }, modifier = Modifier.weight(1f)) { Text(if (volTriggerOn) "🔊 Vol-Dn: ON" else "🔊 Vol-Dn: OFF") }
+                        Button(onClick = { toggleHandsFreeWake() }, modifier = Modifier.weight(1f)) { Text(if (wakeModeOn) "🎙 Wake: ON" else "🎙 Wake: OFF") }
                     }
-                    Button(onClick = { memoriesList = JarvisMemoryManager.getMemories(context); showSettingsDialog = false; showMemoryDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("🧠 Memory Bank (" + memoriesList.size + ")")
-                    }
-                    Button(onClick = { showSettingsDialog = false; showApiDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (apiKey.isNotBlank()) "🔑 Gemini Brain API: SET" else "🔑 Set Gemini API Key")
-                    }
-                    Button(onClick = { showSettingsDialog = false; showThemeDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("🎨 Theme & Anime Icon")
-                    }
-                    Button(onClick = { toggleHandsFreeWake() }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (wakeModeOn) "🎙 Hey Jarvis Wake: ON" else "🎙 Hey Jarvis Wake: OFF")
-                    }
-                    Button(onClick = {
-                        volTriggerOn = !volTriggerOn
-                        context.getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE).edit().putBoolean("vol_double_click_enabled", volTriggerOn).apply()
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (volTriggerOn) "🔊 Vol-Down Double Click: ON" else "🔊 Vol-Down Double Click: OFF")
-                    }
-                    Button(onClick = { toggleBackgroundBubble() }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (bgBubbleOn) "🫧 Floating Bubble: ON" else "🫧 Floating Bubble: OFF (Hidden)")
-                    }
-                    Button(onClick = { showSettingsDialog = false; openAccessibilitySettings() }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (handsReady) "🖐 Autonomous Hands: ON" else "🖐 Autonomous Hands: OFF (Enable)")
-                    }
-                    Button(onClick = { toggleNotificationReader() }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (notifReaderOn) "🔔 Notification Reader: ON" else "🔔 Notification Reader: OFF")
-                    }
-                    Button(onClick = {
-                        showSettingsDialog = false
-                        if (autoScrolling) executeBrainAction(BrainResponse("AUTO_SCROLL_STOP")) else executeBrainAction(BrainResponse("AUTO_SCROLL_START", target = "15"))
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (autoScrolling) "⏹ Stop Auto Reels" else "📱 Start Auto Reels")
-                    }
-                    Button(onClick = {
-                        if (contactsGranted) reply("Contacts permission ON hai.") else contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (contactsGranted) "📞 Contacts Access: ON" else "📞 Allow Contacts Access")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = {
+                            bestFriendIdleOn = !bestFriendIdleOn
+                            com.yogesh.jarvis.features.JarvisProfileManager.setBestFriendIdleEnabled(context, bestFriendIdleOn)
+                        }, modifier = Modifier.weight(1f)) { Text(if (bestFriendIdleOn) "💬 Friend: ON" else "💬 Friend: OFF") }
+                        Button(onClick = { showSettingsDialog = false; showStudioDialog = true }, modifier = Modifier.weight(1f)) { Text("🤖 Vision IQ") }
                     }
                 }
             },
             confirmButton = { TextButton(onClick = { showSettingsDialog = false }) { Text("CLOSE") } }
+        )
+    }
+    if (showConnectorsDialog) {
+        AlertDialog(
+            onDismissRequest = { showConnectorsDialog = false },
+            title = { Text("🔗 Direct Connectors Hub", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(connStatus)
+                    Text("Apna Render / n8n / Make Webhook jodo taaki 1 voice command se Auto-Video, Gmail ya YouTube pipelines chal sakein:")
+                    OutlinedTextField(value = connUrlInput, onValueChange = { connUrlInput = it }, label = { Text("Webhook URL (https://...)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = connTokenInput, onValueChange = { connTokenInput = it }, label = { Text("Secret Token (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = {
+                            connStatus = "Testing connection..."
+                            com.yogesh.jarvis.features.JarvisConnectorManager.testConnection(context, connUrlInput, connTokenInput) { _, msg -> connStatus = msg }
+                        }, modifier = Modifier.weight(1f)) { Text("⚡ TEST") }
+                        Button(onClick = {
+                            connEnabled = !connEnabled
+                            com.yogesh.jarvis.features.JarvisConnectorManager.saveConfig(context, connUrlInput, connTokenInput, connEnabled)
+                            connStatus = if (connEnabled) "Connector ON & Saved!" else "Connector OFF."
+                        }, modifier = Modifier.weight(1f)) { Text(if (connEnabled) "✅ ON" else "OFF") }
+                    }
+                    Button(onClick = {
+                        connEnabled = connUrlInput.trim().startsWith("http")
+                        com.yogesh.jarvis.features.JarvisConnectorManager.saveConfig(context, connUrlInput, connTokenInput, connEnabled)
+                        showConnectorsDialog = false
+                        reply(if (connEnabled) "Direct Connector save ho gaya!" else "Connector URL save kiya (valid https URL daalne par ON hoga).")
+                    }, modifier = Modifier.fillMaxWidth()) { Text("SAVE CONNECTOR") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showConnectorsDialog = false }) { Text("CLOSE") } }
         )
     }
     if (showProfileDialog) {
