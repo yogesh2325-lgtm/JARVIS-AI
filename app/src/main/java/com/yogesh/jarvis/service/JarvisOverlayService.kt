@@ -451,6 +451,10 @@ class JarvisOverlayService : Service() {
 
     private fun processBackgroundCommand(spokenText: String) {
         val activePkg = JarvisHandsService.instance?.getCurrentAppPackage() ?: ""
+        val remAns = com.yogesh.jarvis.features.JarvisReminderManager.tryHandleVoice(this, spokenText)
+        if (remAns != null) { speakBg(remAns); return }
+        val rouAns = com.yogesh.jarvis.features.JarvisRoutineManager.tryHandleVoice(this, spokenText)
+        if (rouAns != null) { speakBg(rouAns); return }
         val fast = CommandRouter.tryFastPath(spokenText, activePkg)
         if (fast != null) { executeBackgroundAction(fast); return }
 

@@ -155,6 +155,14 @@ fun JarvisMainScreen(
     var showMemoryDialog by remember { mutableStateOf(false) }
     var showStudioDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showRoutinesDialog by remember { mutableStateOf(false) }
+    var showRemindersDialog by remember { mutableStateOf(false) }
+    var routinesList by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisRoutineManager.getRoutines(context)) }
+    var remindersList by remember { mutableStateOf(com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context)) }
+    var newRoutineName by remember { mutableStateOf("") }
+    var newRoutineActions by remember { mutableStateOf("MUTE, TIMER_30") }
+    var newReminderText by remember { mutableStateOf("") }
+    var newReminderMins by remember { mutableStateOf("10") }
     var volTriggerOn by remember { mutableStateOf(context.getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE).getBoolean("vol_double_click_enabled", true)) }
     var visionPrompt by remember { mutableStateOf("") }
 
@@ -569,6 +577,10 @@ fun JarvisMainScreen(
     fun processCommand(spokenText: String) {
         val clean = spokenText.trim()
         if (clean.isBlank()) return
+        val remAns = com.yogesh.jarvis.features.JarvisReminderManager.tryHandleVoice(context, clean)
+        if (remAns != null) { remindersList = com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context); reply(remAns); return }
+        val rouAns = com.yogesh.jarvis.features.JarvisRoutineManager.tryHandleVoice(context, clean)
+        if (rouAns != null) { remindersList = com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context); reply(rouAns); return }
         val fast = CommandRouter.tryFastPath(clean, "")
         if (fast != null) { executeBrainAction(fast); return }
 
@@ -669,37 +681,135 @@ fun JarvisMainScreen(
             onDismissRequest = { showSettingsDialog = false },
             title = { Text("⚙ JARVIS Control Center", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { toggleBackgroundBubble() }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (bgBubbleOn) "Floating Bubble: ON (Tap to Hide)" else "Floating Bubble: OFF (Hidden)")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Button(onClick = { routinesList = com.yogesh.jarvis.features.JarvisRoutineManager.getRoutines(context); showSettingsDialog = false; showRoutinesDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("⚡ Voice Routines (${routinesList.size})")
+                    }
+                    Button(onClick = { remindersList = com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context); showSettingsDialog = false; showRemindersDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("⏰ Talking Reminders (${remindersList.size})")
+                    }
+                    Button(onClick = { showSettingsDialog = false; showStudioDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (visionAgentOn) "🤖 Vision Agent & Studio: ON" else "🤖 Vision Agent & Studio: OFF")
+                    }
+                    Button(onClick = { showSettingsDialog = false; showVisionDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("👁 Vision Eye (Camera / Screen)")
+                    }
+                    Button(onClick = { memoriesList = JarvisMemoryManager.getMemories(context); showSettingsDialog = false; showMemoryDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("🧠 Memory Bank (${memoriesList.size})")
+                    }
+                    Button(onClick = { showSettingsDialog = false; showApiDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (apiKey.isNotBlank()) "🔑 Gemini Brain API: SET" else "🔑 Set Gemini API Key")
+                    }
+                    Button(onClick = { showSettingsDialog = false; showThemeDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("🎨 Theme & Anime Icon")
+                    }
+                    Button(onClick = { toggleHandsFreeWake() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (wakeModeOn) "🎙 Hey Jarvis Wake: ON" else "🎙 Hey Jarvis Wake: OFF")
                     }
                     Button(onClick = {
                         volTriggerOn = !volTriggerOn
                         context.getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE).edit().putBoolean("vol_double_click_enabled", volTriggerOn).apply()
                     }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (volTriggerOn) "Vol-Down Double Click: ON" else "Vol-Down Double Click: OFF")
+                        Text(if (volTriggerOn) "🔊 Vol-Down Double Click: ON" else "🔊 Vol-Down Double Click: OFF")
                     }
-                    Button(onClick = { toggleHandsFreeWake() }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (wakeModeOn) "Hey Jarvis Wake: ON" else "Hey Jarvis Wake: OFF")
-                    }
-                    Button(onClick = { showSettingsDialog = false; showStudioDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Vision Agent & Studio Settings")
-                    }
-                    Button(onClick = { showSettingsDialog = false; showThemeDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Theme & Anime Icon")
-                    }
-                    Button(onClick = { showSettingsDialog = false; showApiDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Gemini API Key / Brain")
+                    Button(onClick = { toggleBackgroundBubble() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (bgBubbleOn) "🫧 Floating Bubble: ON" else "🫧 Floating Bubble: OFF (Hidden)")
                     }
                     Button(onClick = { showSettingsDialog = false; openAccessibilitySettings() }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (handsReady) "Autonomous Hands: ON" else "Autonomous Hands: OFF (Enable)")
+                        Text(if (handsReady) "🖐 Autonomous Hands: ON" else "🖐 Autonomous Hands: OFF (Enable)")
                     }
                     Button(onClick = { toggleNotificationReader() }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (notifReaderOn) "Notification Reader: ON" else "Notification Reader: OFF")
+                        Text(if (notifReaderOn) "🔔 Notification Reader: ON" else "🔔 Notification Reader: OFF")
+                    }
+                    Button(onClick = {
+                        showSettingsDialog = false
+                        if (autoScrolling) executeBrainAction(BrainResponse("AUTO_SCROLL_STOP")) else executeBrainAction(BrainResponse("AUTO_SCROLL_START", target = "15"))
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (autoScrolling) "⏹ Stop Auto Reels" else "📱 Start Auto Reels")
+                    }
+                    Button(onClick = {
+                        if (contactsGranted) reply("Contacts permission ON hai.") else contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (contactsGranted) "📞 Contacts Access: ON" else "📞 Allow Contacts Access")
                     }
                 }
             },
             confirmButton = { TextButton(onClick = { showSettingsDialog = false }) { Text("CLOSE") } }
+        )
+    }
+    if (showRoutinesDialog) {
+        AlertDialog(
+            onDismissRequest = { showRoutinesDialog = false },
+            title = { Text("⚡ Voice Routines", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    routinesList.forEach { r ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(onClick = {
+                                val out = com.yogesh.jarvis.features.JarvisRoutineManager.executeRoutine(context, r)
+                                remindersList = com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context)
+                                showRoutinesDialog = false
+                                reply(out)
+                            }, modifier = Modifier.weight(1f)) { Text("▶ ${r.name}") }
+                            if (!r.isDefault) {
+                                TextButton(onClick = {
+                                    com.yogesh.jarvis.features.JarvisRoutineManager.deleteRoutine(context, r.id)
+                                    routinesList = com.yogesh.jarvis.features.JarvisRoutineManager.getRoutines(context)
+                                }) { Text("✕") }
+                            }
+                        }
+                    }
+                    Text("Add Custom Routine:", fontWeight = FontWeight.Bold)
+                    OutlinedTextField(value = newRoutineName, onValueChange = { newRoutineName = it }, label = { Text("Voice Name (e.g. Exam Mode)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = newRoutineActions, onValueChange = { newRoutineActions = it }, label = { Text("Actions: MUTE, MAX_VOL, TORCH_ON, OPEN_YOUTUBE, TIMER_30, SAY:Hi") }, modifier = Modifier.fillMaxWidth())
+                    Button(onClick = {
+                        if (newRoutineName.isNotBlank()) {
+                            com.yogesh.jarvis.features.JarvisRoutineManager.addRoutine(context, newRoutineName, newRoutineActions)
+                            routinesList = com.yogesh.jarvis.features.JarvisRoutineManager.getRoutines(context)
+                            newRoutineName = ""
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("+ SAVE ROUTINE") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showRoutinesDialog = false }) { Text("DONE") } }
+        )
+    }
+    if (showRemindersDialog) {
+        AlertDialog(
+            onDismissRequest = { showRemindersDialog = false },
+            title = { Text("⏰ Talking Reminders", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    if (remindersList.isEmpty()) {
+                        Text("Koi active reminder nahi hai. Bolo: '10 minute baad yaad dilana paani peena hai'")
+                    } else {
+                        remindersList.forEach { rem ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(rem.message, fontWeight = FontWeight.Bold)
+                                    Text(com.yogesh.jarvis.features.JarvisReminderManager.formatTime(rem.triggerAtMillis))
+                                }
+                                TextButton(onClick = {
+                                    com.yogesh.jarvis.features.JarvisReminderManager.deleteReminder(context, rem.id)
+                                    remindersList = com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context)
+                                }) { Text("✕") }
+                            }
+                        }
+                    }
+                    Text("Quick Add Reminder:", fontWeight = FontWeight.Bold)
+                    OutlinedTextField(value = newReminderText, onValueChange = { newReminderText = it }, label = { Text("Kya yaad dilana hai?") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = newReminderMins, onValueChange = { newReminderMins = it }, label = { Text("Kitne minute baad?") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Button(onClick = {
+                        val m = newReminderMins.trim().toLongOrNull() ?: 10L
+                        if (newReminderText.isNotBlank()) {
+                            com.yogesh.jarvis.features.JarvisReminderManager.addReminder(context, newReminderText, System.currentTimeMillis() + m * 60_000L)
+                            remindersList = com.yogesh.jarvis.features.JarvisReminderManager.getActiveReminders(context)
+                            newReminderText = ""
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("+ SET TALKING REMINDER") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showRemindersDialog = false }) { Text("DONE") } }
         )
     }
     if (showStudioDialog) {
@@ -1003,19 +1113,8 @@ fun JarvisMainScreen(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                item { HudChip(if (wakeModeOn) "HEY JARVIS: ON" else "HEY JARVIS: OFF", wakeModeOn, pColor, aColor) { toggleHandsFreeWake() } }
-                item { HudChip("⚙ SETTINGS", true, pColor, aColor) { showSettingsDialog = true } }
-                item { HudChip("THEME / ICON", true, pColor, aColor) { showThemeDialog = true } }
-                item { HudChip("STUDIO", visionAgentOn, pColor, aColor) { showStudioDialog = true } }
-                item { HudChip("VISION EYE", true, pColor, aColor) { showVisionDialog = true } }
-                item { HudChip("MEMORY (${memoriesList.size})", memoriesList.isNotEmpty(), pColor, aColor) { memoriesList = JarvisMemoryManager.getMemories(context); showMemoryDialog = true } }
-                item { HudChip(if (notifReaderOn) "NOTIF READ: ON" else "NOTIF READ: OFF", notifReaderOn, pColor, aColor) { toggleNotificationReader() } }
-                item { HudChip(if (contactsGranted) "CONTACTS: ON" else "CONTACTS: OFF", contactsGranted, pColor, aColor) { if (contactsGranted) reply("Contacts ON hai.") else contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS) } }
-                item { HudChip(if (apiKey.isNotBlank()) "BRAIN: ON" else "API KEY", apiKey.isNotBlank(), pColor, aColor) { showApiDialog = true } }
-                item { HudChip(if (handsReady) "HANDS: ON" else "HANDS: OFF", handsReady, pColor, aColor) { openAccessibilitySettings() } }
-                item { HudChip(if (bgBubbleOn) "BUBBLE: ON" else "BUBBLE: OFF", bgBubbleOn, pColor, aColor) { toggleBackgroundBubble() } }
-                item { HudChip(if (autoScrolling) "STOP REELS" else "AUTO REELS", autoScrolling, pColor, aColor) { if (autoScrolling) executeBrainAction(BrainResponse("AUTO_SCROLL_STOP")) else executeBrainAction(BrainResponse("AUTO_SCROLL_START", target = "15")) } }
+            Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                HudChip("⚙ SETTINGS", true, pColor, aColor) { showSettingsDialog = true }
             }
 
             Spacer(modifier = Modifier.height(8.dp))

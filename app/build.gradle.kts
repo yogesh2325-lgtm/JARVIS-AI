@@ -10,7 +10,7 @@ android {
         applicationId = "com.yogesh.jarvis"
         minSdk = 31
         targetSdk = 35
-        versionCode = 2
+        versionCode = 3
         versionName = "1.0-phase1"
     }
     buildTypes {

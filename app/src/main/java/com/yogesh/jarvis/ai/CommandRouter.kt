@@ -91,7 +91,20 @@ object CommandRouter {
             "instagram", "इंस्टाग्राम", "इंस्टा"
         )
         val matchedActions = actionSignals.count { q.contains(it) }
+        val isCurrentScreenOnly = q.contains("is video") || q.contains("ye video") || q.contains("this video") || q.contains("is reel") || q.contains("ye reel")
+        val hasMultiTarget = !isCurrentScreenOnly && listOf(
+            "latest", "new video", "first video", "pehli video", "channel",
+            "ki video", "ka video", "ke video", "ki reel", "ka reel",
+            "khol kar", "kholkar", "search kar", "ja kar", "jakar",
+            "play store", "flipkart", "amazon", "profile", "status", "story"
+        ).any { q.contains(it) }
+        val hasAppAndAction = !isCurrentScreenOnly &&
+            (q.contains("youtube") || q.contains("यूट्यूब") || q.contains("instagram") || q.contains("इंस्टा") || q.contains("whatsapp") || q.contains("chrome") || q.contains("google")) &&
+            (q.contains("comment") || q.contains("कमेंट") || q.contains("like") || q.contains("subscribe") || q.contains("latest") || q.contains("first") || q.contains("pehli") || q.contains("chalao") || q.contains("play") || q.contains("send") || q.contains("bhejo"))
         return (hasMultiConnector && matchedActions >= 2) ||
+            (matchedActions >= 2) ||
+            (hasMultiTarget && (matchedActions >= 1 || q.contains("chalao") || q.contains("play") || q.contains("bhejo") || q.contains("send"))) ||
+            hasAppAndAction ||
             q.contains("follow") || q.contains("फॉलो") || q.contains("subscribe") || q.contains("सब्सक्राइब") ||
             (q.contains("instagram") && (q.contains("search") || q.contains("सर्च") || q.contains("comment") || q.contains("कमेंट")))
     }
