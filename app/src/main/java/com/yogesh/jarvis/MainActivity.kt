@@ -746,6 +746,7 @@ fun JarvisMainScreen(
             kotlinx.coroutines.delay(400L)
         }
     }
+    LaunchedEffect(volTriggerOn) { if (volTriggerOn) com.yogesh.jarvis.features.JarvisVolTriggerHelper.ensureServiceStarted(context) }
     if (showSettingsDialog) {
         AlertDialog(
             onDismissRequest = { showSettingsDialog = false },

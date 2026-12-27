@@ -105,6 +105,7 @@ class JarvisOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        com.yogesh.jarvis.features.JarvisVolTriggerHelper.registerVolumeObserver(this)
         com.yogesh.jarvis.features.JarvisVolTriggerHelper.isOverlayRunning = true
         isRunning = true
         isDestroyed = false
@@ -989,6 +990,7 @@ class JarvisOverlayService : Service() {
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         bubbleContainer?.let { try { windowManager?.removeView(it) } catch (_: Exception) {} }
         bubbleContainer = null
+        com.yogesh.jarvis.features.JarvisVolTriggerHelper.unregisterVolumeObserver(this)
         super.onDestroy()
         com.yogesh.jarvis.features.JarvisVolTriggerHelper.isOverlayRunning = false
     }
