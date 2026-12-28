@@ -32,13 +32,23 @@ object JarvisMasterRouter {
     private const val SCIENCEVERSE_URL = "https://scienceverse-10.onrender.com/"
 
     fun tryHandle(context: Context, spokenText: String, onReply: (String) -> Unit): Boolean {
+        return try {
+            tryHandleInternal(context, spokenText, onReply)
+        } catch (e: Throwable) {
+            onReply("Command chalate waqt chhota error aaya (${e.javaClass.simpleName}). Dobara bolo Yogesh!")
+            true
+        }
+    }
+
+    private fun tryHandleInternal(context: Context, spokenText: String, onReply: (String) -> Unit): Boolean {
         val raw = spokenText.trim()
         if (raw.isEmpty()) return false
         val q = raw.lowercase(Locale.ROOT)
 
+        // Stop Universal Screen Agent if running
         if (JarvisUniversalAgent.handleStopIfRunning(q, onReply)) return true
 
-        // A. Active Missed Call Voice Follow-Up (Calls directly via SIM 1)
+        // A. Active Missed Call Voice Follow-Up (SIM 1 Direct)
         if (JarvisCallAssistant.hasActiveFollowup(context)) {
             val (cName, cNum) = JarvisCallAssistant.getActiveFollowup(context)
             if (hasAny(q, "haan", "ha ", "han", "yes", "call karo", "kar do", "kardo", "laga do", "wapas call", "हाँ", "कॉल करो")) {
@@ -61,7 +71,7 @@ object JarvisMasterRouter {
             }
         }
 
-        // B. Busy Mode ON / OFF, Call Summary & Background Battery Permission
+        // B. Busy Mode, Call Summary & Background Battery Permission
         if (hasAny(q, "busy mode on", "busy mode chalu", "main kaam kar raha", "me kaam kar rha", "call assistant on", "busy hoon")) {
             JarvisCallAssistant.setBusyMode(context, true)
             onReply("Busy Mode ON kar diya hai Yogesh! Ab missed call par caller ko auto-SMS jayega aur poori summary isi chat mein save hogi.")
@@ -87,7 +97,10 @@ object JarvisMasterRouter {
         // D. YouTube Auto-Commenter
         if (JarvisYouTubeCommenter.tryHandle(context, raw, onReply)) return true
 
-        // E. Direct SIM 1 Phone Call (No Dial Pad! Skips WhatsApp/Video calls)
+        // E. Smart Camera + Countdown Timer Auto-Photo
+        if (JarvisCameraHelper.tryHandle(context, raw, onReply)) return true
+
+        // F. Direct SIM 1 Phone Call
         if (handleDirectSim1Call(context, raw, q, onReply)) return true
 
         // 0. Crash Report Diagnostic
@@ -162,7 +175,6 @@ object JarvisMasterRouter {
         if (!isCallIntent) return false
         if (hasAny(q, "whatsapp", "video call", "summary", "missed", "assistant", "report", "rec", "record")) return false
 
-        // 1. Check if a phone number was spoken directly
         val digitsOnly = raw.filter { it.isDigit() }
         if (digitsOnly.length >= 7) {
             val ok = JarvisCallAssistant.placeSim1Call(context, digitsOnly)
@@ -173,7 +185,6 @@ object JarvisMasterRouter {
             return true
         }
 
-        // 2. Extract Contact Name and look up in Contacts
         val contactQuery = raw
             .replace(Regex("(?i)\\b(jarvis|please|pls|sim\\s*1|sim1|se|ko|par|pe|call|karo|kar\\s*do|kardo|lagao|laga\\s*do|laga|phone|direct|ek|ak|कॉल|करो|लगाओ|को|फोन|से)\\b"), " ")
             .replace(Regex("\\s+"), " ")
@@ -320,11 +331,6 @@ object JarvisMasterRouter {
             }
         }
 
-        if (hasAny(q, "photo khicho", "selfie lo", "camera kholo", "open camera", "कैमरा")) {
-            safeStart(context, Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            onReply("Camera khol raha hoon.")
-            return true
-        }
         if (hasAny(q, "video record", "recording shuru", "video shoot")) {
             safeStart(context, Intent(MediaStore.INTENT_ACTION_VIDEO_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             onReply("Video camera khol raha hoon.")
@@ -369,7 +375,7 @@ object JarvisMasterRouter {
 
     private fun handleAnyAppLaunch(context: Context, q: String, onReply: (String) -> Unit): Boolean {
         if (!hasAny(q, "kholo", "khol do", "open ", "launch ", "chalu karo", "खोलो")) return false
-        if (hasAny(q, "search", "chalao", "play", "message", "msg", "bhejo", "call", "par ", "pe ", "comment", "incognito")) return false
+        if (hasAny(q, "search", "chalao", "play", "message", "msg", "bhejo", "call", "par ", "pe ", "comment", "incognito", "photo", "selfie", "karke", "baad")) return false
 
         val target = q
             .replace(Regex("(?i)\\b(jarvis|please|pls|app|application|kholo|khol do|khol|open|launch|chalu karo|karo|खोलो)\\b"), " ")
@@ -416,31 +422,44 @@ object JarvisMasterRouter {
 
     private fun callCloudBridge(command: String, mode: String, onReply: (String) -> Unit) {
         thread(start = true) {
-            try {
-                val conn = (URL(BRIDGE_URL).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 35000
-                    readTimeout = 50000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("X-Jarvis-Token", BRIDGE_TOKEN)
-                }
-                val payload = JSONObject()
-                    .put("token", BRIDGE_TOKEN)
-                    .put("command", command)
-                    .put("mode", mode)
-                    .toString()
-                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            var lastErr = ""
+            for (attempt in 1..2) {
+                try {
+                    val conn = (URL(BRIDGE_URL).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 40000
+                        readTimeout = 55000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("X-Jarvis-Token", BRIDGE_TOKEN)
+                    }
+                    val payload = JSONObject()
+                        .put("token", BRIDGE_TOKEN)
+                        .put("command", command)
+                        .put("mode", mode)
+                        .toString()
+                    conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
 
-                val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-                val body = BufferedReader(InputStreamReader(stream)).use { it.readText() }
-                val replyText = try {
-                    JSONObject(body).optString("reply", body)
-                } catch (_: Throwable) { body }
-                onReply(replyText.ifBlank { "Cloud Studio se jawab mil gaya hai." })
-            } catch (e: Throwable) {
-                onReply("Cloud Server abhi wake ho raha hai ya net slow hai (${e.message?.take(45)}). 15 second baad dobara bolo!")
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val body = if (stream != null) BufferedReader(InputStreamReader(stream)).use { it.readText() } else ""
+
+                    if (code in 200..299 && body.trim().startsWith("{")) {
+                        val replyText = JSONObject(body).optString("reply", "").trim()
+                        if (replyText.isNotBlank()) {
+                            onReply(replyText)
+                            return@thread
+                        }
+                    }
+                    lastErr = "HTTP $code"
+                } catch (e: Throwable) {
+                    lastErr = e.message?.take(45) ?: "Network error"
+                }
+                if (attempt == 1) {
+                    try { Thread.sleep(3000) } catch (_: Throwable) {}
+                }
             }
+            onReply("Cloud server abhi sleep se wake ho raha hai ($lastErr). 10 second baad dobara bolo!")
         }
     }
 
