@@ -56,6 +56,7 @@ class JarvisHandsService : AccessibilityService() {
         com.yogesh.jarvis.features.JarvisVolTriggerHelper.ensureKeyFilterFlag(this)
         super.onServiceConnected()
         instance = this
+        try { com.yogesh.jarvis.features.JarvisCallAssistant.registerDynamicReceivers(this) } catch (_: Throwable) {}
         isConnected = true
     }
 

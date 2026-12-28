@@ -47,6 +47,7 @@ class JarvisMiniListenActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        try { com.yogesh.jarvis.features.JarvisCrashGuard.install(this) } catch (_: Throwable) {}
 
         val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (!hasMic || !SpeechRecognizer.isRecognitionAvailable(this)) {

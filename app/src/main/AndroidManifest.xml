@@ -34,6 +34,12 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <application
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher_gojo"
@@ -104,15 +110,15 @@
         </activity-alias>
 
         <activity
-            android:name=".JarvisMiniListenActivity"
+            android:name=".JarvisMiniListenActivity" android:launchMode="singleTop"
             android:exported="false"
             android:excludeFromRecents="true"
-            android:noHistory="true"
+            android:noHistory="false"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <service
-            android:name=".service.JarvisOverlayService"
+            android:name=".service.JarvisOverlayService" android:stopWithTask="false"
             android:exported="false"
             android:foregroundServiceType="microphone|specialUse">
             <property
@@ -121,7 +127,7 @@
         </service>
 
         <service
-            android:name=".service.JarvisHandsService"
+            android:name=".service.JarvisHandsService" android:stopWithTask="false"
             android:exported="true"
             android:label="JARVIS Autonomous Hands"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
@@ -146,6 +152,14 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="com.yogesh.jarvis.ACTION_FIRE_REMINDER" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".features.JarvisCallReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.PHONE_STATE" />
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
             </intent-filter>
         </receiver>
     </application>

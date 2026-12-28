@@ -82,6 +82,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.yogesh.jarvis.features.JarvisCrashGuard.install(this)
+        try { com.yogesh.jarvis.features.JarvisCallAssistant.ensureCallPermissions(this) } catch (_: Throwable) {}
         checkIncomingIntent(intent)
         setContent {
             JarvisMainScreen(
@@ -604,6 +606,9 @@ fun JarvisMainScreen(
     }
 
     fun processCommand(spokenText: String) {
+        if (com.yogesh.jarvis.features.JarvisMasterRouter.tryHandle(this@MainActivity, spokenText) { rMsg ->
+            this@MainActivity.runOnUiThread { reply(rMsg) }
+        }) return
         val clean = spokenText.trim()
         if (clean.isBlank()) return
         com.yogesh.jarvis.features.JarvisProfileManager.refreshCache(context)

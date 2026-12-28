@@ -36,6 +36,8 @@ object JarvisMasterRouter {
         if (raw.isEmpty()) return false
         val q = raw.lowercase(Locale.ROOT)
 
+        if (JarvisUniversalAgent.handleStopIfRunning(q, onReply)) return true
+
         // A. Active Missed Call Voice Follow-Up (Calls directly via SIM 1)
         if (JarvisCallAssistant.hasActiveFollowup(context)) {
             val (cName, cNum) = JarvisCallAssistant.getActiveFollowup(context)
@@ -133,6 +135,9 @@ object JarvisMasterRouter {
 
         // 4. Dynamic App Launcher
         if (handleAnyAppLaunch(context, q, onReply)) return true
+
+        // 4.5 Universal Human-Like Screen Agent (Spotify, Insta, Flipkart, ANY App)
+        if (JarvisUniversalAgent.tryHandle(context, raw, onReply)) return true
 
         // 5. PC-Level Live Web Research & Latest Info
         val isPhoneAction = hasAny(q, "call", "phone karo", "whatsapp", "msg", "message", "youtube", "screen", "tap", "alarm", "timer", "reminder", "routine")
