@@ -56,6 +56,7 @@ class VoskWakeEngine(private val context: Context) {
         onError: (String) -> Unit
     ) {
         if (isListening.get()) return
+        com.yogesh.jarvis.features.JarvisWakeHelper.saveRestart { start(onStatus, onWakeDetected, onError) }
 
         val existingDir = findModelDir(File(context.filesDir, MODEL_ROOT_DIR))
         if (existingDir != null) {
@@ -175,6 +176,7 @@ class VoskWakeEngine(private val context: Context) {
 
                 if (recorder.state != AudioRecord.STATE_INITIALIZED) {
                     isListening.set(false)
+        com.yogesh.jarvis.features.JarvisWakeHelper.onStopCalled()
                     mainHandler.post { onError("Hardware mic initialize nahi ho paya.") }
                     return@Thread
                 }
@@ -217,6 +219,7 @@ class VoskWakeEngine(private val context: Context) {
             }
 
             if (wakeTriggered) {
+                    com.yogesh.jarvis.features.JarvisWakeHelper.onWakeTriggered(com.yogesh.jarvis.features.JarvisCrashGuard.appContext) { isListening.get() }
                 mainHandler.post { onWakeDetected() }
             }
         }
