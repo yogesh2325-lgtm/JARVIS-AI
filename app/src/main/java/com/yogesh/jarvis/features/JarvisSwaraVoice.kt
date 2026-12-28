@@ -17,8 +17,9 @@ object JarvisSwaraVoice {
     private const val TTS_URL = "https://jarvis-cloud-bridge-9hu8.onrender.com/tts"
     private const val BRIDGE_TOKEN = "yogesh123"
     private const val VOICE_NAME = "hi-IN-SwaraNeural"
-    private const val VOICE_RATE = "+4%"
-    private const val VOICE_PITCH = "+3Hz"
+    private const val VOICE_RATE = "+2%"
+    private const val VOICE_PITCH = "+4Hz"
+    private const val FALLBACK_VOICE = "en-IN-NeerjaNeural"
 
     private val genCounter = AtomicInteger(0)
     private val playerLock = Any()
