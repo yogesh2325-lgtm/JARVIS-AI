@@ -137,7 +137,7 @@ fun JarvisMainScreen(
     val uiHandler = remember { Handler(Looper.getMainLooper()) }
 
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
-    var preferredModel by remember { mutableStateOf(prefs.getString("gemini_model", "gemini-2.5-flash") ?: "gemini-2.5-flash") }
+    var preferredModel by remember { mutableStateOf(prefs.getString("gemini_model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite") }
     var activeTheme by remember { mutableStateOf(JarvisThemeManager.getSelectedTheme(context)) }
     var activeIconAlias by remember { mutableStateOf(JarvisThemeManager.getSelectedIconAlias(context)) }
     var customAvatar by remember { mutableStateOf(JarvisThemeManager.loadCustomAvatar(context)) }
@@ -1194,7 +1194,7 @@ fun JarvisMainScreen(
                 Button(
                     onClick = {
                         apiKey = tempKey.trim()
-                        preferredModel = tempModel.trim().ifBlank { "gemini-2.5-flash" }
+                        preferredModel = tempModel.trim().ifBlank { "gemini-3.5-flash-lite" }
                         prefs.edit().putString("gemini_api_key", apiKey).putString("gemini_model", preferredModel).apply()
                         showApiDialog = false
                         reply("Gemini AI Brain activate ho gaya hai Yogesh!")
