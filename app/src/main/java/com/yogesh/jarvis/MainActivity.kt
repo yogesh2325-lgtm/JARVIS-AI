@@ -235,7 +235,7 @@ fun JarvisMainScreen(
     fun reply(text: String) {
         if (text.isBlank()) return
         messages = messages + ChatMessage("JARVIS", text)
-        voiceManager?.speak(text)
+        com.yogesh.jarvis.features.JarvisSwaraVoice.speak(com.yogesh.jarvis.features.JarvisCrashGuard.appContext, text) { voiceManager?.speak(text) }
     }
 
     fun notifyBubbleThemeRefresh() {
