@@ -36,6 +36,58 @@ object JarvisMasterRouter {
         if (raw.isEmpty()) return false
         val q = raw.lowercase(Locale.ROOT)
 
+        // A. Active Missed Call Voice Follow-Up (Calls directly via SIM 1)
+        if (JarvisCallAssistant.hasActiveFollowup(context)) {
+            val (cName, cNum) = JarvisCallAssistant.getActiveFollowup(context)
+            if (hasAny(q, "haan", "ha ", "han", "yes", "call karo", "kar do", "kardo", "laga do", "wapas call", "हाँ", "कॉल करो")) {
+                JarvisCallAssistant.clearActiveFollowup(context)
+                val ok = JarvisCallAssistant.placeSim1Call(context, cNum)
+                onReply(
+                    if (ok) "Theek hai Yogesh, SIM 1 se $cName ko direct call laga raha hoon!"
+                    else "Phone call permission allow nahi hai, isliye dial pad khula hai — Settings mein Phone permission allow karo."
+                )
+                return true
+            }
+            if (hasAny(q, "rehne do", "rahne do", "nahi", "nhi", "mat karo", "no", "cancel", "chhodo", "रहने दो", "नहीं")) {
+                JarvisCallAssistant.clearActiveFollowup(context)
+                onReply("Theek hai Yogesh, $cName ko call nahi kar raha hoon.")
+                return true
+            }
+            if (hasAny(q, "busy", "kaam kar", "message bhej", "baat karo", "samjha do")) {
+                onReply(JarvisCallAssistant.sendBusyIntroToActive(context))
+                return true
+            }
+        }
+
+        // B. Busy Mode ON / OFF, Call Summary & Background Battery Permission
+        if (hasAny(q, "busy mode on", "busy mode chalu", "main kaam kar raha", "me kaam kar rha", "call assistant on", "busy hoon")) {
+            JarvisCallAssistant.setBusyMode(context, true)
+            onReply("Busy Mode ON kar diya hai Yogesh! Ab missed call par caller ko auto-SMS jayega aur poori summary isi chat mein save hogi.")
+            return true
+        }
+        if (hasAny(q, "busy mode off", "busy mode band", "main free ho", "me free ho", "call assistant off")) {
+            JarvisCallAssistant.setBusyMode(context, false)
+            onReply("Busy Mode OFF kar diya hai Yogesh! Ab normal Missed Call Unlock Alert chalega.")
+            return true
+        }
+        if (hasAny(q, "call summary", "missed call", "kiska call aaya", "kisne call kiya", "summary dikhao", "call report")) {
+            onReply(JarvisCallAssistant.getSummariesFormatted(context))
+            return true
+        }
+        if (hasAny(q, "background permission", "battery optimization", "hands off", "permission fix")) {
+            onReply(JarvisCallAssistant.requestIgnoreBatteryOptimizations(context))
+            return true
+        }
+
+        // C. Chrome Incognito Mode + Auto Search
+        if (JarvisIncognitoBrowser.tryHandle(context, raw, onReply)) return true
+
+        // D. YouTube Auto-Commenter
+        if (JarvisYouTubeCommenter.tryHandle(context, raw, onReply)) return true
+
+        // E. Direct SIM 1 Phone Call (No Dial Pad! Skips WhatsApp/Video calls)
+        if (handleDirectSim1Call(context, raw, q, onReply)) return true
+
         // 0. Crash Report Diagnostic
         if (q.contains("crash report") || q.contains("last crash")) {
             val log = JarvisCrashGuard.getLastCrash(context)
@@ -79,7 +131,7 @@ object JarvisMasterRouter {
         // 3. Full Phone Hardware & System Controls
         if (handleHardwareAndSystem(context, raw, q, onReply)) return true
 
-        // 4. Dynamic App Launcher (Any installed app on phone)
+        // 4. Dynamic App Launcher
         if (handleAnyAppLaunch(context, q, onReply)) return true
 
         // 5. PC-Level Live Web Research & Latest Info
@@ -97,8 +149,46 @@ object JarvisMasterRouter {
         return false
     }
 
+    private fun handleDirectSim1Call(context: Context, raw: String, q: String, onReply: (String) -> Unit): Boolean {
+        val isCallIntent = hasAny(
+            q, "call karo", "call lagao", "call laga", "phone karo", "phone lagao",
+            "call kar do", "call kardo", "कॉल करो", "कॉल लगाओ", "फोन करो", "फोन लगाओ"
+        ) || q.startsWith("call ")
+        if (!isCallIntent) return false
+        if (hasAny(q, "whatsapp", "video call", "summary", "missed", "assistant", "report", "rec", "record")) return false
+
+        // 1. Check if a phone number was spoken directly
+        val digitsOnly = raw.filter { it.isDigit() }
+        if (digitsOnly.length >= 7) {
+            val ok = JarvisCallAssistant.placeSim1Call(context, digitsOnly)
+            onReply(
+                if (ok) "SIM 1 se $digitsOnly par direct call laga raha hoon Yogesh!"
+                else "Phone call permission allow nahi hai, isliye dial pad khula hai — Phone permission Allow kar do."
+            )
+            return true
+        }
+
+        // 2. Extract Contact Name and look up in Contacts
+        val contactQuery = raw
+            .replace(Regex("(?i)\\b(jarvis|please|pls|sim\\s*1|sim1|se|ko|par|pe|call|karo|kar\\s*do|kardo|lagao|laga\\s*do|laga|phone|direct|ek|ak|कॉल|करो|लगाओ|को|फोन|से)\\b"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (contactQuery.length < 2) return false
+
+        val found = JarvisCallAssistant.findContactByName(context, contactQuery)
+        if (found != null) {
+            val (name, num) = found
+            val ok = JarvisCallAssistant.placeSim1Call(context, num)
+            onReply(
+                if (ok) "SIM 1 se $name ko direct call laga raha hoon Yogesh!"
+                else "Phone call permission allow nahi hai, isliye $name ka dial pad khula hai — Phone permission Allow karo."
+            )
+            return true
+        }
+        return false
+    }
+
     private fun handleHardwareAndSystem(context: Context, raw: String, q: String, onReply: (String) -> Unit): Boolean {
-        // Flashlight / Torch
         if (hasAny(q, "torch", "flashlight", "flash light", "टॉर्च", "फ्लैश")) {
             val turnOff = hasAny(q, "off", "band", "बंद", "ऑफ")
             val ok = setTorch(context, !turnOff)
@@ -106,7 +196,6 @@ object JarvisMasterRouter {
             return true
         }
 
-        // Volume & Sound Mode
         val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         if (audio != null) {
             if (hasAny(q, "full volume", "volume full", "awaz full", "volume 100")) {
@@ -115,8 +204,7 @@ object JarvisMasterRouter {
                     audio.setStreamVolume(AudioManager.STREAM_MUSIC, max, AudioManager.FLAG_SHOW_UI)
                     onReply("Volume full kar diya hai.")
                 } catch (_: Throwable) {
-                    openSoundPanel(context)
-                    onReply("Volume panel khol diya hai.")
+                    openSoundPanel(context); onReply("Volume panel khol diya hai.")
                 }
                 return true
             }
@@ -141,8 +229,7 @@ object JarvisMasterRouter {
                     audio.ringerMode = AudioManager.RINGER_MODE_SILENT
                     onReply("Phone silent mode par kar diya hai.")
                 } catch (_: Throwable) {
-                    openSoundPanel(context)
-                    onReply("Sound panel khol diya hai, yahan se silent kar lo.")
+                    openSoundPanel(context); onReply("Sound panel khol diya hai, yahan se silent kar lo.")
                 }
                 return true
             }
@@ -151,8 +238,7 @@ object JarvisMasterRouter {
                     audio.ringerMode = AudioManager.RINGER_MODE_VIBRATE
                     onReply("Phone vibrate mode par kar diya hai.")
                 } catch (_: Throwable) {
-                    openSoundPanel(context)
-                    onReply("Sound settings khol di hain.")
+                    openSoundPanel(context); onReply("Sound settings khol di hain.")
                 }
                 return true
             }
@@ -161,14 +247,12 @@ object JarvisMasterRouter {
                     audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
                     onReply("Phone normal ring mode par kar diya hai.")
                 } catch (_: Throwable) {
-                    openSoundPanel(context)
-                    onReply("Sound settings khol di hain.")
+                    openSoundPanel(context); onReply("Sound settings khol di hain.")
                 }
                 return true
             }
         }
 
-        // Live Phone Stats: Battery, Storage, Time, Date
         if (hasAny(q, "battery kitni", "battery status", "battery check", "बैटरी")) {
             val bm = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             val lvl = bm?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
@@ -197,7 +281,6 @@ object JarvisMasterRouter {
             return true
         }
 
-        // Alarm & Timer
         if (q.contains("alarm") || q.contains("अलार्म")) {
             val m = Regex("(\\d{1,2})(?::(\\d{2}))?").find(q)
             if (m != null) {
@@ -232,7 +315,6 @@ object JarvisMasterRouter {
             }
         }
 
-        // Camera / Photo / Selfie / Video Record
         if (hasAny(q, "photo khicho", "selfie lo", "camera kholo", "open camera", "कैमरा")) {
             safeStart(context, Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             onReply("Camera khol raha hoon.")
@@ -244,7 +326,6 @@ object JarvisMasterRouter {
             return true
         }
 
-        // Google Maps Navigation
         if (hasAny(q, "rasta dikhao", "navigate to", "directions to", "maps par", "nearest ")) {
             val dest = raw.replace(Regex("(?i)(rasta dikhao|navigate to|directions to|maps par|ka rasta|dikhao|jarvis)"), "").trim()
             if (dest.isNotEmpty()) {
@@ -255,7 +336,6 @@ object JarvisMasterRouter {
             }
         }
 
-        // System Settings & Quick Panels
         val settingsIntent: Pair<String, Intent>? = when {
             hasAny(q, "wifi", "wi-fi", "वाईफाई") && hasAny(q, "on", "off", "khol", "open", "band", "chalu", "setting") ->
                 "Wi-Fi panel" to (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY) else Intent(Settings.ACTION_WIFI_SETTINGS))
@@ -284,24 +364,17 @@ object JarvisMasterRouter {
 
     private fun handleAnyAppLaunch(context: Context, q: String, onReply: (String) -> Unit): Boolean {
         if (!hasAny(q, "kholo", "khol do", "open ", "launch ", "chalu karo", "खोलो")) return false
-        // Don't hijack complex in-app commands (WhatsApp msg, YouTube search, etc.)
-        if (hasAny(q, "search", "chalao", "play", "message", "msg", "bhejo", "call", "par ", "pe ")) return false
+        if (hasAny(q, "search", "chalao", "play", "message", "msg", "bhejo", "call", "par ", "pe ", "comment", "incognito")) return false
 
-        var target = q
+        val target = q
             .replace(Regex("(?i)\\b(jarvis|please|pls|app|application|kholo|khol do|khol|open|launch|chalu karo|karo|खोलो)\\b"), " ")
             .replace(Regex("\\s+"), " ").trim()
         if (target.length < 2) return false
 
         val aliases = mapOf(
-            "ff" to "free fire",
-            "insta" to "instagram",
-            "yt" to "youtube",
-            "wp" to "whatsapp",
-            "calc" to "calculator",
-            "gallery" to "album",
-            "playstore" to "play store",
-            "browser" to "chrome",
-            "mail" to "gmail"
+            "ff" to "free fire", "insta" to "instagram", "yt" to "youtube",
+            "wp" to "whatsapp", "calc" to "calculator", "gallery" to "album",
+            "playstore" to "play store", "browser" to "chrome", "mail" to "gmail"
         )
         val searchName = aliases[target] ?: target
 
@@ -358,9 +431,7 @@ object JarvisMasterRouter {
                 val body = BufferedReader(InputStreamReader(stream)).use { it.readText() }
                 val replyText = try {
                     JSONObject(body).optString("reply", body)
-                } catch (_: Throwable) {
-                    body
-                }
+                } catch (_: Throwable) { body }
                 onReply(replyText.ifBlank { "Cloud Studio se jawab mil gaya hai." })
             } catch (e: Throwable) {
                 onReply("Cloud Server abhi wake ho raha hai ya net slow hai (${e.message?.take(45)}). 15 second baad dobara bolo!")
@@ -378,9 +449,7 @@ object JarvisMasterRouter {
                 mgr.setTorchMode(camId, enable)
                 true
             } else false
-        } catch (_: Throwable) {
-            false
-        }
+        } catch (_: Throwable) { false }
     }
 
     private fun openSoundPanel(context: Context) {
@@ -397,9 +466,7 @@ object JarvisMasterRouter {
     }
 
     private fun safeStart(context: Context, intent: Intent) {
-        try {
-            context.startActivity(intent)
-        } catch (_: Throwable) {}
+        try { context.startActivity(intent) } catch (_: Throwable) {}
     }
 
     private fun hasAny(text: String, vararg keys: String): Boolean = keys.any { text.contains(it) }
