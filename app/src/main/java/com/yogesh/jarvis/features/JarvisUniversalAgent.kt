@@ -20,7 +20,6 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
-import kotlin.concurrent.thread
 
 object JarvisUniversalAgent {
     private const val BRIDGE_URL = "https://jarvis-cloud-bridge-9hu8.onrender.com/jarvis"
@@ -52,43 +51,11 @@ object JarvisUniversalAgent {
         return false
     }
 
-    fun tryHandle(context: Context, spokenText: String, onReply: (String) -> Unit): Boolean {
-        val raw = spokenText.trim()
-        val q = raw.lowercase(Locale.ROOT)
-        if (raw.length < 4) return false
-
-        val matchedApp = findMentionedApp(context, q)
-        val hasActionVerb = listOf(
-            "play", "chalao", "chala ", "chala do", "baja", "sunao", "gaana", "song", "music",
-            "search", "dhundo", "dikhao", "find", "type", "likho", "send", "bhejo", "dm ", "message", "msg",
-            "follow", "like", "subscribe", "install", "download", "order", "buy", "cart",
-            "story", "post", "status", "reel", "tap", "click", "dabao", "scroll", "dark mode",
-            "khol kar", "kholke", "open karke", "on karke", "ja kar", "jakar"
-        ).any { q.contains(it) }
-
-        val explicitScreen = listOf(
-            "screen par", "screen pe", "is app", "iss app", "yahan par", "yaha par",
-            "agent ", "vision agent", "screen dekh"
-        ).any { q.contains(it) }
-
-        val isDirectMusicPlay = listOf("play karo", "chala do", "baja do", "chalao", "sunao").any { q.contains(it) } &&
-            !q.contains("video bana") && !q.contains("reel bana")
-
-        if (!explicitScreen && !(matchedApp != null && hasActionVerb) && !isDirectMusicPlay) {
-            return false
-        }
-
-        if (matchedApp != null && matchedApp.first.contains("whatsapp") &&
-            !explicitScreen && listOf("message", "msg", "bhejo").any { q.contains(it) } &&
-            !listOf("status", "channel", "setting", "dark mode", "dp", "profile").any { q.contains(it) }
-        ) {
-            return false
-        }
-
+    fun runGoalBlocking(context: Context, appName: String, goal: String, onReply: (String) -> Unit) {
         val svc = JarvisHandsService.instance
         if (svc == null) {
-            onReply("JARVIS Accessibility Service (JARVIS Hands) band hai Yogesh! Phone Settings → Accessibility mein use ON karo, tab har app mein screen agent chalega.")
-            return true
+            onReply("JARVIS Hands (Accessibility Service) band hai Yogesh! Settings → Accessibility mein use ON karo, tab screen agent chalega.")
+            return
         }
 
         stopRequested = true
@@ -96,22 +63,19 @@ object JarvisUniversalAgent {
         stopRequested = false
         isRunning = true
 
-        val appLabel = matchedApp?.second
-        onReply(
-            if (appLabel != null) "Theek hai Yogesh, $appLabel khol kar screen dekh kar kaam kar raha hoon..."
-            else "Theek hai Yogesh, screen padh kar kaam kar raha hoon..."
-        )
-
-        thread(start = true) {
-            try {
-                runAgentLoop(context.applicationContext, svc, raw, matchedApp, onReply)
-            } catch (e: Throwable) {
-                onReply("Screen agent mein dikkat aayi (${e.javaClass.simpleName}). Ek baar dobara try karo.")
-            } finally {
-                isRunning = false
-            }
+        val matchedApp = if (appName.isNotBlank()) {
+            findMentionedApp(context, appName.lowercase(Locale.ROOT))
+        } else {
+            findMentionedApp(context, goal.lowercase(Locale.ROOT))
         }
-        return true
+
+        try {
+            runAgentLoop(context.applicationContext, svc, goal, matchedApp, onReply)
+        } catch (e: Throwable) {
+            onReply("Screen agent mein dikkat aayi (${e.javaClass.simpleName}). Dobara try karo.")
+        } finally {
+            isRunning = false
+        }
     }
 
     private fun runAgentLoop(
@@ -132,7 +96,7 @@ object JarvisUniversalAgent {
                     try {
                         context.startActivity(launch)
                         history.add("Opened app ${targetApp.second} (${targetApp.first})")
-                        Thread.sleep(2800)
+                        Thread.sleep(2700)
                     } catch (_: Throwable) {}
                 }
             }
@@ -161,7 +125,7 @@ object JarvisUniversalAgent {
             val screenSummary = buildScreenPrompt(curPkg, items)
             val decision = askCloudAgent(goal, curPkg, screenSummary, history)
             if (decision == null) {
-                onReply("Cloud AI server abhi wake ho raha hai ya net slow hai Yogesh — 10 second baad dobara bolo.")
+                onReply("Cloud AI server abhi slow hai Yogesh — 10 second baad dobara bolo.")
                 return
             }
 
@@ -190,7 +154,7 @@ object JarvisUniversalAgent {
                             li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             try { context.startActivity(li) } catch (_: Throwable) {}
                             history.add("Step $step: OPEN_APP(${found.second})")
-                            Thread.sleep(2600)
+                            Thread.sleep(2500)
                         }
                     } else {
                         history.add("Step $step: OPEN_APP($appQ) not found")
@@ -211,45 +175,44 @@ object JarvisUniversalAgent {
                             history.add("Step $step: TAP invalid index $idx")
                         }
                     }
-                    Thread.sleep(1700)
+                    Thread.sleep(1650)
                 }
                 "TYPE" -> {
                     val item = items.firstOrNull { it.index == idx }
                     val ok = performSmartType(context, svc, item, textArg, submitArg)
                     history.add("Step $step: TYPE '$textArg' on [$idx] submit=$submitArg ok=$ok")
-                    Thread.sleep(2100)
+                    Thread.sleep(2050)
                 }
                 "ENTER" -> {
                     submitActiveInput(svc)
                     history.add("Step $step: ENTER")
-                    Thread.sleep(1800)
+                    Thread.sleep(1700)
                 }
                 "SCROLL_DOWN" -> {
                     swipeVertical(svc, down = true)
                     history.add("Step $step: SCROLL_DOWN")
-                    Thread.sleep(1300)
+                    Thread.sleep(1250)
                 }
                 "SCROLL_UP" -> {
                     swipeVertical(svc, down = false)
                     history.add("Step $step: SCROLL_UP")
-                    Thread.sleep(1300)
+                    Thread.sleep(1250)
                 }
                 "BACK" -> {
                     try { svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) } catch (_: Throwable) {}
                     history.add("Step $step: BACK")
-                    Thread.sleep(1200)
+                    Thread.sleep(1100)
                 }
                 "WAIT" -> {
                     history.add("Step $step: WAIT")
-                    Thread.sleep(1800)
+                    Thread.sleep(1700)
                 }
                 else -> {
                     history.add("Step $step: Unknown action $action")
-                    Thread.sleep(1000)
+                    Thread.sleep(900)
                 }
             }
         }
-
         onReply("Screen par steps poore kar diye hain Yogesh — check kar lo!")
     }
 
@@ -266,7 +229,6 @@ object JarvisUniversalAgent {
                 clickNodeOrBounds(svc, target.node, target.cx.toFloat(), target.cy.toFloat())
                 Thread.sleep(950)
             }
-
             var editNode = findActiveEditText(svc)
             if (editNode == null) {
                 Thread.sleep(750)
@@ -307,18 +269,14 @@ object JarvisUniversalAgent {
                 submitActiveInput(svc, afterNode)
             }
             ok
-        } catch (_: Throwable) {
-            false
-        }
+        } catch (_: Throwable) { false }
     }
 
     private fun submitActiveInput(svc: JarvisHandsService, knownEdit: AccessibilityNodeInfo? = null) {
         val edit = knownEdit ?: findActiveEditText(svc)
         var done = false
         if (edit != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                done = edit.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-            } catch (_: Throwable) {}
+            try { done = edit.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) } catch (_: Throwable) {}
         }
         if (!done) {
             try {
@@ -342,18 +300,12 @@ object JarvisUniversalAgent {
                 val n = queue.removeFirst()
                 visited++
                 try {
-                    if (n.isVisibleToUser && (n.isEditable || n.className?.toString()?.contains("EditText") == true)) {
-                        return n
-                    }
-                    for (i in 0 until n.childCount) {
-                        n.getChild(i)?.let { queue.add(it) }
-                    }
+                    if (n.isVisibleToUser && (n.isEditable || n.className?.toString()?.contains("EditText") == true)) return n
+                    for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
                 } catch (_: Throwable) {}
             }
             null
-        } catch (_: Throwable) {
-            null
-        }
+        } catch (_: Throwable) { null }
     }
 
     private fun captureScreenItems(svc: JarvisHandsService): List<UiItem> {
@@ -362,7 +314,6 @@ object JarvisUniversalAgent {
             val root = svc.rootInActiveWindow ?: return emptyList()
             val dm = svc.resources.displayMetrics
             val seenKeys = mutableSetOf<String>()
-
             val queue = ArrayDeque<AccessibilityNodeInfo>()
             queue.add(root)
             var visited = 0
@@ -372,7 +323,6 @@ object JarvisUniversalAgent {
                 visited++
                 try {
                     if (!n.isVisibleToUser) continue
-
                     val rect = Rect()
                     n.getBoundsInScreen(rect)
                     val validBox = rect.width() > 20 && rect.height() > 20 &&
@@ -387,8 +337,7 @@ object JarvisUniversalAgent {
                     val isClick = n.isClickable || (try { n.parent?.isClickable == true } catch (_: Throwable) { false })
 
                     val label = when {
-                        txt.isNotBlank() && desc.isNotBlank() && !desc.equals(txt, ignoreCase = true) ->
-                            "${txt.take(48)} | ${desc.take(36)}"
+                        txt.isNotBlank() && desc.isNotBlank() && !desc.equals(txt, ignoreCase = true) -> "${txt.take(48)} | ${desc.take(36)}"
                         txt.isNotBlank() -> txt.take(75)
                         desc.isNotBlank() -> desc.take(75)
                         isEdit -> resId.ifBlank { "Input Box" }
@@ -408,10 +357,7 @@ object JarvisUniversalAgent {
                             out.add(UiItem(out.size, n, kind, label, resId.take(28), cx, cy, n.isFocused))
                         }
                     }
-
-                    for (i in 0 until n.childCount) {
-                        n.getChild(i)?.let { queue.add(it) }
-                    }
+                    for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
                 } catch (_: Throwable) {}
             }
         } catch (_: Throwable) {}
@@ -429,12 +375,7 @@ object JarvisUniversalAgent {
         return sb.toString()
     }
 
-    private fun askCloudAgent(
-        goal: String,
-        activePkg: String,
-        screenText: String,
-        history: List<String>
-    ): JSONObject? {
+    private fun askCloudAgent(goal: String, activePkg: String, screenText: String, history: List<String>): JSONObject? {
         for (attempt in 1..2) {
             try {
                 val conn = (URL(BRIDGE_URL).openConnection() as HttpURLConnection).apply {
@@ -464,19 +405,16 @@ object JarvisUniversalAgent {
                     return resp.optJSONObject("plan") ?: resp
                 }
             } catch (_: Throwable) {}
-
-            if (attempt == 1) {
-                try { Thread.sleep(2500) } catch (_: Throwable) {}
-            }
+            if (attempt == 1) try { Thread.sleep(2200) } catch (_: Throwable) {}
         }
         return null
     }
 
-    private fun findMentionedApp(context: Context, q: String): Pair<String, String>? {
+    fun findMentionedApp(context: Context, q: String): Pair<String, String>? {
         val quickMap = linkedMapOf(
             "spotify" to listOf("spotify", "स्पॉटिफाई"),
             "youtube music" to listOf("yt music", "youtube music"),
-            "youtube" to listOf("youtube", "yt ", "यूट्यूब"),
+            "youtube" to listOf("youtube", "yt", "यूट्यूब"),
             "instagram" to listOf("instagram", "insta", "इंस्टाग्राम", "इंस्टा"),
             "jiosaavn" to listOf("jiosaavn", "saavn", "जियोसावन"),
             "gaana" to listOf("gaana"),
@@ -485,10 +423,10 @@ object JarvisUniversalAgent {
             "meesho" to listOf("meesho", "मीशो"),
             "telegram" to listOf("telegram", "टेलीग्राम"),
             "snapchat" to listOf("snapchat", "स्नैपचैट"),
-            "whatsapp" to listOf("whatsapp", "wp ", "व्हाट्सएप"),
-            "zomato" to listOf("zomato"),
-            "swiggy" to listOf("swiggy"),
-            "blinkit" to listOf("blinkit"),
+            "whatsapp" to listOf("whatsapp", "wp", "व्हाट्सएप"),
+            "free fire" to listOf("free fire", "ff"),
+            "album" to listOf("gallery", "album", "albums"),
+            "calculator" to listOf("calculator", "calc"),
             "chrome" to listOf("chrome", "क्रोम"),
             "play store" to listOf("play store", "playstore"),
             "settings" to listOf("settings", "setting", "सेटिंग")
@@ -499,22 +437,19 @@ object JarvisUniversalAgent {
         val apps = try { pm.queryIntentActivities(mainIntent, 0) } catch (_: Throwable) { emptyList() }
 
         for ((canonical, keys) in quickMap) {
-            if (keys.any { q.contains(it) }) {
+            if (keys.any { q == it || q.contains(it) }) {
                 val match = apps.firstOrNull { ri ->
                     val lbl = ri.loadLabel(pm).toString().lowercase(Locale.ROOT)
                     val pkg = ri.activityInfo.packageName.lowercase(Locale.ROOT)
                     lbl.contains(canonical) || pkg.contains(canonical.replace(" ", ""))
                 }
-                if (match != null) {
-                    return match.activityInfo.packageName to match.loadLabel(pm).toString()
-                }
+                if (match != null) return match.activityInfo.packageName to match.loadLabel(pm).toString()
             }
         }
-
         for (ri in apps) {
             val lbl = ri.loadLabel(pm).toString().trim()
             val low = lbl.lowercase(Locale.ROOT)
-            if (low.length >= 4 && q.contains(low) && !low.contains("jarvis")) {
+            if (low.length >= 3 && (q.contains(low) || low.contains(q)) && !low.contains("jarvis")) {
                 return ri.activityInfo.packageName to lbl
             }
         }
@@ -531,7 +466,6 @@ object JarvisUniversalAgent {
     }
 
     private fun clickNodeOrBounds(svc: AccessibilityService, node: AccessibilityNodeInfo, cx: Float, cy: Float) {
-        // Safe node click -> always falls back to exact coordinates if node went stale during cloud call
         try {
             var cur: AccessibilityNodeInfo? = node
             var depth = 0
