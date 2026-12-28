@@ -166,7 +166,7 @@ object JarvisIncognitoBrowser {
         candidate = candidate
             .replace(Regex("(?i)\\b(jarvis|chrome|google|browser|par|pe|mein|me|incognito|in cognito|mode|private|tab|on|kholo|khol|karo|karke|kar ke|search|karna|hai|do|ko|please|pls|गुप्त|टैब|इनकॉग्निटो|सर्च|करो)\\b"), " ")
             .replace(Regex("\\s+"), " ")
-            .trim(" ,.-?!")
+            .trim { it in " ,.-?!" }
         return candidate
     }
 
