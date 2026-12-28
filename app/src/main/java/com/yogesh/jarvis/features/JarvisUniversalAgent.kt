@@ -1,0 +1,551 @@
+package com.yogesh.jarvis.features
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Path
+import android.graphics.Rect
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.accessibility.AccessibilityNodeInfo
+import com.yogesh.jarvis.service.JarvisHandsService
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
+import kotlin.concurrent.thread
+
+object JarvisUniversalAgent {
+    private const val BRIDGE_URL = "https://jarvis-cloud-bridge-9hu8.onrender.com/jarvis"
+    private const val BRIDGE_TOKEN = "yogesh123"
+    private const val MAX_STEPS = 10
+
+    @Volatile private var isRunning = false
+    @Volatile private var stopRequested = false
+
+    private data class UiItem(
+        val index: Int,
+        val node: AccessibilityNodeInfo,
+        val kind: String,
+        val label: String,
+        val resId: String,
+        val cx: Int,
+        val cy: Int,
+        val focused: Boolean
+    )
+
+    fun handleStopIfRunning(q: String, onReply: (String) -> Unit): Boolean {
+        if (!isRunning) return false
+        if (listOf("ruko", "stop", "band karo", "cancel", "bas karo", "रुको", "बंद करो").any { q.contains(it) }) {
+            stopRequested = true
+            isRunning = false
+            onReply("Theek hai Yogesh, screen agent rok diya hai.")
+            return true
+        }
+        return false
+    }
+
+    fun tryHandle(context: Context, spokenText: String, onReply: (String) -> Unit): Boolean {
+        val raw = spokenText.trim()
+        val q = raw.lowercase(Locale.ROOT)
+        if (raw.length < 4) return false
+
+        val matchedApp = findMentionedApp(context, q)
+        val hasActionVerb = listOf(
+            "play", "chalao", "chala ", "chala do", "baja", "sunao", "gaana", "song", "music",
+            "search", "dhundo", "dikhao", "find", "type", "likho", "send", "bhejo", "dm ", "message", "msg",
+            "follow", "like", "subscribe", "install", "download", "order", "buy", "cart",
+            "story", "post", "status", "reel", "tap", "click", "dabao", "scroll", "dark mode",
+            "khol kar", "kholke", "open karke", "on karke", "ja kar", "jakar"
+        ).any { q.contains(it) }
+
+        val explicitScreen = listOf(
+            "screen par", "screen pe", "is app", "iss app", "yahan par", "yaha par",
+            "agent ", "vision agent", "screen dekh"
+        ).any { q.contains(it) }
+
+        val isDirectMusicPlay = listOf("play karo", "chala do", "baja do", "chalao", "sunao").any { q.contains(it) } &&
+            !q.contains("video bana") && !q.contains("reel bana")
+
+        if (!explicitScreen && !(matchedApp != null && hasActionVerb) && !isDirectMusicPlay) {
+            return false
+        }
+
+        // Let dedicated WhatsAppController keep normal fast WhatsApp DMs
+        if (matchedApp != null && matchedApp.first.contains("whatsapp") &&
+            !explicitScreen && listOf("message", "msg", "bhejo").any { q.contains(it) } &&
+            !listOf("status", "channel", "setting", "dark mode", "dp", "profile").any { q.contains(it) }
+        ) {
+            return false
+        }
+
+        val svc = JarvisHandsService.instance
+        if (svc == null) {
+            onReply("JARVIS Accessibility Service (JARVIS Hands) band hai Yogesh! Phone Settings → Accessibility mein use ON karo, tab har app mein screen agent chalega.")
+            return true
+        }
+
+        // Stop any previous agent loop cleanly
+        stopRequested = true
+        Thread.sleep(150)
+        stopRequested = false
+        isRunning = true
+
+        val appLabel = matchedApp?.second
+        onReply(
+            if (appLabel != null) "Theek hai Yogesh, $appLabel khol kar screen dekh kar kaam kar raha hoon..."
+            else "Theek hai Yogesh, screen padh kar kaam kar raha hoon..."
+        )
+
+        thread(start = true) {
+            try {
+                runAgentLoop(context.applicationContext, svc, raw, matchedApp, onReply)
+            } catch (e: Throwable) {
+                onReply("Screen agent mein error aaya: ${e.message?.take(55)}")
+            } finally {
+                isRunning = false
+            }
+        }
+        return true
+    }
+
+    private fun runAgentLoop(
+        context: Context,
+        svc: JarvisHandsService,
+        goal: String,
+        targetApp: Pair<String, String>?,
+        onReply: (String) -> Unit
+    ) {
+        val history = mutableListOf<String>()
+
+        if (targetApp != null) {
+            val curPkg = try { svc.getCurrentAppPackage() } catch (_: Throwable) { "" }
+            if (curPkg != targetApp.first) {
+                val launch = context.packageManager.getLaunchIntentForPackage(targetApp.first)
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    try {
+                        context.startActivity(launch)
+                        history.add("Opened app ${targetApp.second} (${targetApp.first})")
+                        Thread.sleep(2800)
+                    } catch (_: Throwable) {}
+                }
+            }
+        } else {
+            Thread.sleep(700)
+        }
+
+        for (step in 1..MAX_STEPS) {
+            if (stopRequested) return
+
+            // Read live screen UI tree (retry briefly during screen transitions)
+            var items = emptyList<UiItem>()
+            var curPkg = ""
+            for (r in 0 until 3) {
+                curPkg = try { svc.getCurrentAppPackage() } catch (_: Throwable) { "" }
+                items = captureScreenItems(svc)
+                if (items.isNotEmpty() && !curPkg.contains("com.yogesh.jarvis")) break
+                Thread.sleep(700)
+            }
+
+            if (items.isEmpty()) {
+                history.add("Step $step: Screen empty/loading")
+                Thread.sleep(1200)
+                continue
+            }
+
+            val screenSummary = buildScreenPrompt(curPkg, items)
+            val decision = askCloudAgent(goal, curPkg, screenSummary, history)
+            if (decision == null) {
+                onReply("Cloud AI Agent se connection nahi ho paya Yogesh, ek baar dobara bolo.")
+                return
+            }
+
+            val action = decision.optString("action", "FAIL").uppercase(Locale.ROOT)
+            val thought = decision.optString("thought", "").take(90)
+            val msg = decision.optString("message", "").trim()
+            val idx = decision.optInt("index", -1)
+            val textArg = decision.optString("text", "").trim()
+            val submitArg = decision.optBoolean("submit", true)
+
+            when (action) {
+                "DONE" -> {
+                    onReply(msg.ifBlank { "Kaam poora kar diya hai Yogesh!" })
+                    return
+                }
+                "FAIL" -> {
+                    onReply(msg.ifBlank { "Is screen par aage ka option nahi mila Yogesh." })
+                    return
+                }
+                "OPEN_APP" -> {
+                    val appQ = decision.optString("app_name", textArg).lowercase(Locale.ROOT)
+                    val found = findMentionedApp(context, appQ)
+                    if (found != null) {
+                        val li = context.packageManager.getLaunchIntentForPackage(found.first)
+                        if (li != null) {
+                            li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            try { context.startActivity(li) } catch (_: Throwable) {}
+                            history.add("Step $step: OPEN_APP(${found.second})")
+                            Thread.sleep(2600)
+                        }
+                    } else {
+                        history.add("Step $step: OPEN_APP($appQ) not found")
+                    }
+                }
+                "TAP" -> {
+                    val item = items.firstOrNull { it.index == idx }
+                    if (item != null) {
+                        clickNodeOrBounds(svc, item.node, item.cx.toFloat(), item.cy.toFloat())
+                        history.add("Step $step: TAP [$idx] '${item.label.take(30)}' ($thought)")
+                    } else {
+                        val rx = decision.optInt("x", -1)
+                        val ry = decision.optInt("y", -1)
+                        if (rx > 0 && ry > 0) {
+                            tapPoint(svc, rx.toFloat(), ry.toFloat())
+                            history.add("Step $step: TAP ($rx,$ry)")
+                        } else {
+                            history.add("Step $step: TAP invalid index $idx")
+                        }
+                    }
+                    Thread.sleep(1700)
+                }
+                "TYPE" -> {
+                    val item = items.firstOrNull { it.index == idx }
+                    val ok = performSmartType(context, svc, item, textArg, submitArg)
+                    history.add("Step $step: TYPE '$textArg' on [$idx] submit=$submitArg ok=$ok")
+                    Thread.sleep(2100)
+                }
+                "ENTER" -> {
+                    submitActiveInput(svc)
+                    history.add("Step $step: ENTER")
+                    Thread.sleep(1800)
+                }
+                "SCROLL_DOWN" -> {
+                    swipeVertical(svc, down = true)
+                    history.add("Step $step: SCROLL_DOWN")
+                    Thread.sleep(1300)
+                }
+                "SCROLL_UP" -> {
+                    swipeVertical(svc, down = false)
+                    history.add("Step $step: SCROLL_UP")
+                    Thread.sleep(1300)
+                }
+                "BACK" -> {
+                    svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                    history.add("Step $step: BACK")
+                    Thread.sleep(1200)
+                }
+                "WAIT" -> {
+                    history.add("Step $step: WAIT")
+                    Thread.sleep(1800)
+                }
+                else -> {
+                    history.add("Step $step: Unknown action $action")
+                    Thread.sleep(1000)
+                }
+            }
+        }
+
+        onReply("Screen par steps poore kar diye hain Yogesh — check kar lo!")
+    }
+
+    private fun performSmartType(
+        context: Context,
+        svc: JarvisHandsService,
+        target: UiItem?,
+        text: String,
+        submit: Boolean
+    ): Boolean {
+        if (text.isBlank()) return false
+
+        // 1. Tap target first so fake search bars (like Spotify/Flipkart/YouTube) open real EditText
+        if (target != null) {
+            clickNodeOrBounds(svc, target.node, target.cx.toFloat(), target.cy.toFloat())
+            Thread.sleep(950)
+        }
+
+        // 2. Find the actual editable / focused EditText on the updated screen
+        var editNode = findActiveEditText(svc)
+        if (editNode == null && target != null && (target.node.isEditable || target.kind == "EDIT")) {
+            editNode = target.node
+        }
+        if (editNode == null) {
+            // Retry once after slight delay (keyboard opening)
+            Thread.sleep(700)
+            editNode = findActiveEditText(svc)
+        }
+        if (editNode == null) return false
+
+        // 3. Focus and inject text (ACTION_SET_TEXT -> fallback to Clipboard Paste)
+        editNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        editNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        Thread.sleep(250)
+
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        var ok = editNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+
+        // Verify or fallback to Clipboard Paste (crucial for custom React/Compose search fields)
+        Thread.sleep(300)
+        val afterNode = findActiveEditText(svc) ?: editNode
+        val curTxt = (afterNode.text?.toString() ?: "").lowercase(Locale.ROOT)
+        if (!ok || !curTxt.contains(text.lowercase(Locale.ROOT).take(4))) {
+            copyToClipboard(context, text)
+            Thread.sleep(250)
+            try {
+                val curLen = afterNode.text?.length ?: 0
+                if (curLen > 0) {
+                    val selArgs = Bundle().apply {
+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, curLen)
+                    }
+                    afterNode.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs)
+                }
+            } catch (_: Throwable) {}
+            ok = afterNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        }
+
+        if (submit) {
+            Thread.sleep(450)
+            submitActiveInput(svc, afterNode)
+        }
+        return ok
+    }
+
+    private fun submitActiveInput(svc: JarvisHandsService, knownEdit: AccessibilityNodeInfo? = null) {
+        val edit = knownEdit ?: findActiveEditText(svc)
+        var done = false
+        if (edit != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                done = edit.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            } catch (_: Throwable) {}
+        }
+        if (!done) {
+            // Tap keyboard bottom-right Search / Enter key as fallback
+            val dm = svc.resources.displayMetrics
+            tapPoint(svc, dm.widthPixels * 0.91f, dm.heightPixels * 0.93f)
+        }
+    }
+
+    private fun findActiveEditText(svc: JarvisHandsService): AccessibilityNodeInfo? {
+        val root = svc.rootInActiveWindow ?: return null
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focused != null && (focused.isEditable || focused.className?.toString()?.contains("EditText") == true)) {
+            return focused
+        }
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 400) {
+            val n = queue.removeFirst()
+            visited++
+            if (n.isVisibleToUser && (n.isEditable || n.className?.toString()?.contains("EditText") == true)) {
+                return n
+            }
+            for (i in 0 until n.childCount) {
+                n.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return null
+    }
+
+    private fun captureScreenItems(svc: JarvisHandsService): List<UiItem> {
+        val root = svc.rootInActiveWindow ?: return emptyList()
+        val dm = svc.resources.displayMetrics
+        val out = mutableListOf<UiItem>()
+        val seenKeys = mutableSetOf<String>()
+
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+
+        while (queue.isNotEmpty() && visited < 500 && out.size < 65) {
+            val n = queue.removeFirst()
+            visited++
+            if (!n.isVisibleToUser) continue
+
+            val rect = Rect()
+            n.getBoundsInScreen(rect)
+            val validBox = rect.width() > 20 && rect.height() > 20 &&
+                rect.bottom > 0 && rect.top < dm.heightPixels &&
+                rect.right > 0 && rect.left < dm.widthPixels
+
+            val txt = (n.text?.toString() ?: "").replace("\n", " ").trim()
+            val desc = (n.contentDescription?.toString() ?: "").replace("\n", " ").trim()
+            val resIdFull = n.viewIdResourceName ?: ""
+            val resId = if (resIdFull.contains(":id/")) resIdFull.substringAfter(":id/") else ""
+            val isEdit = n.isEditable || n.className?.toString()?.contains("EditText") == true
+            val isClick = n.isClickable || n.parent?.isClickable == true
+
+            val label = when {
+                txt.isNotBlank() && desc.isNotBlank() && !desc.equals(txt, ignoreCase = true) ->
+                    "${txt.take(48)} | ${desc.take(36)}"
+                txt.isNotBlank() -> txt.take(75)
+                desc.isNotBlank() -> desc.take(75)
+                isEdit -> resId.ifBlank { "Input Box" }
+                else -> ""
+            }
+
+            if (validBox && (label.isNotBlank() || isEdit)) {
+                val kind = when {
+                    isEdit -> "EDIT"
+                    isClick -> "BTN"
+                    else -> "TXT"
+                }
+                val cx = rect.centerX()
+                val cy = rect.centerY()
+                val dedupKey = "$kind|${label.lowercase(Locale.ROOT)}|${cx / 40}|${cy / 40}"
+                if (seenKeys.add(dedupKey)) {
+                    out.add(UiItem(out.size, n, kind, label, resId.take(28), cx, cy, n.isFocused))
+                }
+            }
+
+            for (i in 0 until n.childCount) {
+                n.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return out
+    }
+
+    private fun buildScreenPrompt(pkg: String, items: List<UiItem>): String {
+        val sb = StringBuilder()
+        sb.append("ACTIVE_APP: ").append(pkg).append("\nELEMENTS:\n")
+        for (it in items) {
+            val foc = if (it.focused) " FOCUSED" else ""
+            val rid = if (it.resId.isNotBlank()) " id=${it.resId}" else ""
+            sb.append("[${it.index}] ${it.kind}$foc \"${it.label}\"$rid (${it.cx},${it.cy})\n")
+        }
+        return sb.toString()
+    }
+
+    private fun askCloudAgent(
+        goal: String,
+        activePkg: String,
+        screenText: String,
+        history: List<String>
+    ): JSONObject? {
+        return try {
+            val conn = (URL(BRIDGE_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 25000
+                readTimeout = 35000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("X-Jarvis-Token", BRIDGE_TOKEN)
+            }
+            val payload = JSONObject()
+                .put("token", BRIDGE_TOKEN)
+                .put("mode", "screen_agent")
+                .put("command", goal)
+                .put("active_app", activePkg)
+                .put("screen_ui", screenText)
+                .put("history", history.takeLast(6).joinToString(" -> "))
+                .toString()
+
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+            val body = BufferedReader(InputStreamReader(stream)).use { it.readText() }
+            val resp = JSONObject(body)
+            resp.optJSONObject("plan") ?: resp
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun findMentionedApp(context: Context, q: String): Pair<String, String>? {
+        val quickMap = linkedMapOf(
+            "spotify" to listOf("spotify", "स्पॉटिफाई"),
+            "youtube music" to listOf("yt music", "youtube music"),
+            "youtube" to listOf("youtube", "yt ", "यूट्यूब"),
+            "instagram" to listOf("instagram", "insta", "इंस्टाग्राम", "इंस्टा"),
+            "jiosaavn" to listOf("jiosaavn", "saavn", "जियोसावन"),
+            "gaana" to listOf("gaana"),
+            "flipkart" to listOf("flipkart", "फ्लिपकार्ट"),
+            "amazon" to listOf("amazon", "अमेजन"),
+            "meesho" to listOf("meesho", "मीशो"),
+            "telegram" to listOf("telegram", "टेलीग्राम"),
+            "snapchat" to listOf("snapchat", "स्नैपचैट"),
+            "whatsapp" to listOf("whatsapp", "wp ", "व्हाट्सएप"),
+            "zomato" to listOf("zomato"),
+            "swiggy" to listOf("swiggy"),
+            "blinkit" to listOf("blinkit"),
+            "chrome" to listOf("chrome", "क्रोम"),
+            "play store" to listOf("play store", "playstore"),
+            "settings" to listOf("settings", "setting", "सेटिंग")
+        )
+
+        val pm = context.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply { addCategory(Intent.CATEGORY_LAUNCHER) }
+        val apps = try { pm.queryIntentActivities(mainIntent, 0) } catch (_: Throwable) { emptyList() }
+
+        // 1. Check quick aliases first
+        for ((canonical, keys) in quickMap) {
+            if (keys.any { q.contains(it) }) {
+                val match = apps.firstOrNull { ri ->
+                    val lbl = ri.loadLabel(pm).toString().lowercase(Locale.ROOT)
+                    val pkg = ri.activityInfo.packageName.lowercase(Locale.ROOT)
+                    lbl.contains(canonical) || pkg.contains(canonical.replace(" ", ""))
+                }
+                if (match != null) {
+                    return match.activityInfo.packageName to match.loadLabel(pm).toString()
+                }
+            }
+        }
+
+        // 2. Dynamic scan of all installed apps on phone
+        for (ri in apps) {
+            val lbl = ri.loadLabel(pm).toString().trim()
+            val low = lbl.lowercase(Locale.ROOT)
+            if (low.length >= 4 && q.contains(low) && !low.contains("jarvis")) {
+                return ri.activityInfo.packageName to lbl
+            }
+        }
+        return null
+    }
+
+    private fun copyToClipboard(context: Context, text: String) {
+        Handler(Looper.getMainLooper()).post {
+            try {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("jarvis_agent", text))
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun clickNodeOrBounds(svc: AccessibilityService, node: AccessibilityNodeInfo, cx: Float, cy: Float) {
+        var cur: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (cur != null && depth < 4) {
+            if (cur.isClickable && cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+            cur = cur.parent
+            depth++
+        }
+        if (cx > 0f && cy > 0f) tapPoint(svc, cx, cy)
+    }
+
+    private fun tapPoint(svc: AccessibilityService, x: Float, y: Float) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 80)
+        svc.dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
+    private fun swipeVertical(svc: AccessibilityService, down: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val dm = svc.resources.displayMetrics
+        val x = dm.widthPixels * 0.5f
+        val y1 = if (down) dm.heightPixels * 0.76f else dm.heightPixels * 0.28f
+        val y2 = if (down) dm.heightPixels * 0.26f else dm.heightPixels * 0.76f
+        val path = Path().apply { moveTo(x, y1); lineTo(x, y2) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 350)
+        svc.dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+}
