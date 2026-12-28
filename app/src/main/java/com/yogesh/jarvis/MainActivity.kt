@@ -606,8 +606,9 @@ fun JarvisMainScreen(
     }
 
     fun processCommand(spokenText: String) {
-        if (com.yogesh.jarvis.features.JarvisMasterRouter.tryHandle(this@MainActivity, spokenText) { rMsg ->
-            this@MainActivity.runOnUiThread { reply(rMsg) }
+        val jarvisCtx = com.yogesh.jarvis.features.JarvisCrashGuard.appContext
+        if (jarvisCtx != null && com.yogesh.jarvis.features.JarvisMasterRouter.tryHandle(jarvisCtx, spokenText) { rMsg ->
+            android.os.Handler(android.os.Looper.getMainLooper()).post { reply(rMsg) }
         }) return
         val clean = spokenText.trim()
         if (clean.isBlank()) return

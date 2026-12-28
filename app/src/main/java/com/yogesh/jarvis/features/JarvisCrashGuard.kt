@@ -6,8 +6,10 @@ object JarvisCrashGuard {
     private const val PREFS = "jarvis_crash_guard"
     private const val KEY_LAST = "last_crash"
     private var installed = false
+    @Volatile var appContext: Context? = null
 
     fun install(context: Context) {
+        appContext = context.applicationContext
         if (installed) return
         installed = true
         val appCtx = context.applicationContext
