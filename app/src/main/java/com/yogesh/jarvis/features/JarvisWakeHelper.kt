@@ -13,6 +13,7 @@ object JarvisWakeHelper {
 
     fun saveRestart(restartBlock: () -> Unit) {
         savedRestart = restartBlock
+        JarvisWakeGuard.recordRestart(restartBlock)
         userStopped = false
     }
 
