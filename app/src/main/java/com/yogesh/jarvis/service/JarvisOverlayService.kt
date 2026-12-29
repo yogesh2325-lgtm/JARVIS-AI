@@ -309,7 +309,7 @@ class JarvisOverlayService : Service() {
             }
             val notification = builder
                 .setContentTitle(com.yogesh.jarvis.features.JarvisProfileManager.getAiName(this) + " Active")
-                .setContentText("Volume Down dabao ya Hey Jarvis bolo")
+                .setContentText("Volume Down 2x dabao ya Hey Jarvis bolo")
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .build()
             val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED

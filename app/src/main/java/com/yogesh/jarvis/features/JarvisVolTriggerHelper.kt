@@ -25,6 +25,9 @@ object JarvisVolTriggerHelper {
     @Volatile var isOverlayRunning: Boolean = false
     @Volatile var pendingAutoMic: Boolean = false
     @Volatile private var lastA11yKeyMs: Long = 0L
+    @Volatile private var lastFirstDownMs: Long = 0L
+    @Volatile private var consumeNextVolUp: Boolean = false
+    @Volatile private var lastBroadcastDownMs: Long = 0L
     @Volatile private var lastTriggerMs: Long = 0L
 
     fun ensureKeyFilterFlag(service: AccessibilityService) {
@@ -56,26 +59,41 @@ object JarvisVolTriggerHelper {
         } catch (_: Exception) {}
     }
 
-    // Engine 1: Accessibility 1-Click Volume Down Trigger (Hold lowers volume)
+    // Engine 1: 1 Tap = Native Android Volume Down (Instant), 2 Tap = JARVIS ON
     fun handleKeyEvent(service: AccessibilityService, event: KeyEvent?): Boolean {
         if (event == null || event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return false
         val enabled = service.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getBoolean("vol_double_click_enabled", true)
         if (!enabled) return false
 
-        lastA11yKeyMs = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        lastA11yKeyMs = now
+
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (event.repeatCount > 0) {
-                lowerVolumeOneStep(service)
+                lastFirstDownMs = 0L
+                return false
+            }
+            val gap = now - lastFirstDownMs
+            if (lastFirstDownMs > 0L && gap in 40L..420L) {
+                lastFirstDownMs = 0L
+                consumeNextVolUp = true
+                restoreVolume(service, 1)
+                fireTrigger(service)
                 return true
             }
-            fireTrigger(service)
+            lastFirstDownMs = now
+            return false
+        }
+
+        if (event.action == KeyEvent.ACTION_UP && consumeNextVolUp) {
+            consumeNextVolUp = false
             return true
         }
-        return event.action == KeyEvent.ACTION_UP
+        return false
     }
 
-    // Engine 2: OEM-Proof 1-Click Broadcast Fallback
+    // Engine 2: OEM-Proof Double-Tap Fallback (Agar Accessibility key filter block ho)
     fun registerVolumeObserver(context: Context) {
         if (volReceiver != null) return
         val recv = object : BroadcastReceiver() {
@@ -87,15 +105,21 @@ object JarvisVolTriggerHelper {
 
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastA11yKeyMs < 900L) return
-                if (now - lastTriggerMs < 1300L) return
+                if (now - lastTriggerMs < 1400L) return
 
                 val newVol = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1)
                 val oldVol = intent.getIntExtra("android.media.EXTRA_PREV_VOLUME_STREAM_VALUE", -1)
                 if (newVol < 0 || oldVol < 0) return
 
                 if (newVol < oldVol) {
-                    restoreVolumeOneStep(ctx)
-                    fireTrigger(ctx)
+                    val gap = now - lastBroadcastDownMs
+                    if (gap in 70L..650L) {
+                        lastBroadcastDownMs = 0L
+                        restoreVolume(ctx, 2)
+                        fireTrigger(ctx)
+                    } else {
+                        lastBroadcastDownMs = now
+                    }
                 }
             }
         }
@@ -114,27 +138,19 @@ object JarvisVolTriggerHelper {
 
     private fun fireTrigger(context: Context) {
         val now = SystemClock.elapsedRealtime()
-        if (now - lastTriggerMs < 850L) return
+        if (now - lastTriggerMs < 900L) return
         lastTriggerMs = now
         vibrateShort(context)
         triggerJarvisSafely(context)
     }
 
-    private fun lowerVolumeOneStep(context: Context) {
+    private fun restoreVolume(context: Context, steps: Int) {
         try {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            am.adjustSuggestedStreamVolume(
-                AudioManager.ADJUST_LOWER,
-                AudioManager.USE_DEFAULT_STREAM_TYPE,
-                AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_PLAY_SOUND
-            )
-        } catch (_: Exception) {}
-    }
-
-    private fun restoreVolumeOneStep(context: Context) {
-        try {
-            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            am.adjustSuggestedStreamVolume(AudioManager.ADJUST_RAISE, AudioManager.USE_DEFAULT_STREAM_TYPE, 0)
+            val stream = if (am.isMusicActive) AudioManager.STREAM_MUSIC else AudioManager.USE_DEFAULT_STREAM_TYPE
+            repeat(steps) {
+                am.adjustSuggestedStreamVolume(AudioManager.ADJUST_RAISE, stream, 0)
+            }
         } catch (_: Exception) {}
     }
 
