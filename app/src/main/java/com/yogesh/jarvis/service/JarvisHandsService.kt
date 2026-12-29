@@ -35,6 +35,8 @@ class JarvisHandsService : AccessibilityService() {
     private var sawProgressOnThisReel = false
     private var lastProgressSeen = -1f
     private var lastActiveReelPkg = ""
+    private var lastReelSignature = ""
+    private var movingProgressCount = 0
 
     @Volatile
     private var lastExternalAppPackage: String = ""
@@ -114,7 +116,8 @@ class JarvisHandsService : AccessibilityService() {
                     val rect = Rect()
                     node.getBoundsInScreen(rect)
                     // Video scrubbers sit in the lower half of the screen
-                    if (rect.bottom > (screenH * 0.45f) && range.max >= 1f) {
+                    val screenW = resources.displayMetrics.widthPixels
+                    if (rect.bottom > (screenH * 0.45f) && rect.width() > (screenW * 0.35f) && rect.height() < (screenH * 0.16f) && range.max >= 1f) {
                         val ratio = ((range.current - range.min) / (range.max - range.min)).coerceIn(0f, 1f)
                         foundRatio = ratio
                         return
@@ -160,6 +163,22 @@ class JarvisHandsService : AccessibilityService() {
         peakProgress = 0f
         sawProgressOnThisReel = false
         lastProgressSeen = -1f
+        movingProgressCount = 0
+    }
+
+    private fun captureReelSignature(root: AccessibilityNodeInfo?): String {
+        if (root == null) return ""
+        val sb = StringBuilder()
+        fun walk(n: AccessibilityNodeInfo?) {
+            if (n == null || sb.length > 110) return
+            val t = n.text?.toString()?.trim()
+            if (!t.isNullOrBlank() && t.length > 3 && !t.all { it.isDigit() || it == ':' || it == '.' || it == ',' }) {
+                sb.append(t).append("|")
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i))
+        }
+        walk(root)
+        return sb.toString()
     }
 
     fun captureScreenText(): String {
@@ -260,32 +279,47 @@ class JarvisHandsService : AccessibilityService() {
                         resetReelTracking(now)
                     }
 
-                    val elapsed = now - reelStartTimeMs
+                    val rootNow = rootInActiveWindow
+                    val sigNow = captureReelSignature(rootNow)
                     val sinceLastSwipe = now - lastSwipeTimeMs
-                    val progress = readActiveVideoProgress(rootInActiveWindow)
+                    if (sigNow.isNotEmpty() && lastReelSignature.isNotEmpty() && sigNow != lastReelSignature && sinceLastSwipe >= 2000L) {
+                        lastReelSignature = sigNow
+                        resetReelTracking(now)
+                    } else if (sigNow.isNotEmpty() && lastReelSignature.isEmpty()) {
+                        lastReelSignature = sigNow
+                    }
 
+                    val elapsed = now - reelStartTimeMs
+                    val progress = readActiveVideoProgress(rootNow)
                     var shouldScroll = false
 
                     if (progress != null) {
-                        sawProgressOnThisReel = true
+                        if (lastProgressSeen >= 0f && kotlin.math.abs(progress - lastProgressSeen) > 0.005f) {
+                            movingProgressCount++
+                            sawProgressOnThisReel = true
+                        }
                         if (progress > peakProgress) peakProgress = progress
 
-                        // Case 1: Reel/Short reached 94%+ completion
-                        if (progress >= 0.94f && elapsed >= 2500L && sinceLastSwipe >= 3000L) {
+                        // Case 1: Reel/Short 90%+ complete
+                        if (progress >= 0.90f && elapsed >= 2500L && sinceLastSwipe >= 3000L) {
                             shouldScroll = true
                         }
-                        // Case 2: Reel/Short just finished and looped back to beginning
-                        else if (peakProgress >= 0.72f && progress <= 0.18f && elapsed >= 3000L && sinceLastSwipe >= 3000L) {
+                        // Case 2: Reel/Short looped back to start
+                        else if (peakProgress >= 0.55f && progress <= 0.25f && elapsed >= 2500L && sinceLastSwipe >= 3000L) {
                             shouldScroll = true
                         }
-                        // Safety cap: if progress bar stayed completely frozen for > fallbackMs + 6s
-                        else if (progress == lastProgressSeen && elapsed >= (fallbackMs + 6000L) && sinceLastSwipe >= 3500L) {
+                        // Case 3: Bar static/stuck -> timer se swipe karo
+                        else if (movingProgressCount == 0 && elapsed >= fallbackMs && sinceLastSwipe >= 3500L) {
+                            shouldScroll = true
+                        }
+                        // Safety cap
+                        else if (elapsed >= (fallbackMs + 10000L) && sinceLastSwipe >= 3500L) {
                             shouldScroll = true
                         }
                         lastProgressSeen = progress
                     } else {
-                        // Fallback when app hides progress bar from Accessibility
-                        if (!sawProgressOnThisReel && elapsed >= fallbackMs && sinceLastSwipe >= 3500L) {
+                        // Bottom bar NAHI dikh raha -> bina ruke fallbackMs par next reel chalao!
+                        if (elapsed >= fallbackMs && sinceLastSwipe >= 3500L) {
                             shouldScroll = true
                         }
                     }
@@ -293,6 +327,7 @@ class JarvisHandsService : AccessibilityService() {
                     if (shouldScroll) {
                         scrollNextReel()
                         lastSwipeTimeMs = now
+                        lastReelSignature = ""
                         resetReelTracking(now + 800L)
                         handler.postDelayed(this, 1400L)
                     } else {

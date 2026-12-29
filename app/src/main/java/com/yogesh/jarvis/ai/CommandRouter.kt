@@ -14,6 +14,79 @@ object CommandRouter {
         "please", "plz", "mere", "liye", "मेरे", "लिए"
     )
 
+    private fun mentionsSpotify(q: String): Boolean =
+        q.contains("spotify") || q.contains("स्पॉटिफाई") || q.contains("स्पोटिफाई") || q.contains("स्पोटीफाई")
+
+    private fun cleanMediaQuery(spokenText: String): String? {
+        val extra = setOf(
+            "spotify", "स्पॉटिफाई", "स्पोटिफाई", "स्पोटीफाई",
+            "song", "songs", "gaana", "gana", "गाना", "सॉन्ग", "music", "म्यूजिक",
+            "video", "वीडियो", "baja", "bajao", "बजाओ", "sunao", "सुनाओ",
+            "karke", "करके", "kholkar", "खोलकर", "khol", "खोल", "wala", "वाला", "wali", "वाली",
+            "ek", "एक", "please", "plz"
+        )
+        val words = spokenText.trim().split(Regex("\\s+")).filter { w ->
+            val clean = w.lowercase().trim(',', '.', '?', '!')
+            clean.isNotBlank() && clean !in commonSearchFillers && clean !in extra
+        }
+        return words.joinToString(" ").trim().ifBlank { null }
+    }
+
+    private fun parseAlarmTime(raw: String): String? {
+        val norm = raw.lowercase()
+            .replace('०', '0').replace('१', '1').replace('२', '2').replace('३', '3').replace('४', '4')
+            .replace('५', '5').replace('६', '6').replace('७', '7').replace('८', '8').replace('९', '9')
+            .replace("बारह", "12").replace("ग्यारह", "11").replace("दस", "10").replace("नौ", "9")
+            .replace("आठ", "8").replace("सात", "7").replace("छह", "6").replace("पांच", "5").replace("पाँच", "5")
+            .replace("चार", "4").replace("तीन", "3").replace("दो", "2").replace("एक", "1")
+            .replace(Regex("\\bbarah\\b"), "12").replace(Regex("\\bgyarah\\b"), "11")
+            .replace(Regex("\\bdas\\b"), "10").replace(Regex("\\bnau\\b"), "9")
+            .replace(Regex("\\baath\\b"), "8").replace(Regex("\\bsaat\\b"), "7")
+            .replace(Regex("\\bchhe\\b"), "6").replace(Regex("\\bpaanch\\b"), "5")
+            .replace(Regex("\\bchar\\b"), "4").replace(Regex("\\bteen\\b"), "3")
+
+        var hr: Int? = null
+        var min = 0
+        val colonMatch = Regex("(\\d{1,2})[:.](\\d{2})").find(norm)
+        val sadheMatch = Regex("(?:sadhe|saade|साढ़े|साढे)\\s*(\\d{1,2})").find(norm)
+        val savaMatch = Regex("(?:sava|सवा)\\s*(\\d{1,2})").find(norm)
+        val pauneMatch = Regex("(?:paune|पौने)\\s*(\\d{1,2})").find(norm)
+        val bajeMinMatch = Regex("(\\d{1,2})\\s*(?:baje|bajkar|बजे|बजकर)\\s*(\\d{1,2})").find(norm)
+        val simpleMatch = Regex("(\\d{1,2})\\s*(?:baje|बजे|am|pm|a\\.m|p\\.m|o'clock)").find(norm)
+        val anyNum = Regex("\\b(\\d{1,2})\\b").find(norm)
+
+        when {
+            colonMatch != null -> { hr = colonMatch.groupValues[1].toIntOrNull(); min = colonMatch.groupValues[2].toIntOrNull() ?: 0 }
+            sadheMatch != null -> { hr = sadheMatch.groupValues[1].toIntOrNull(); min = 30 }
+            savaMatch != null -> { hr = savaMatch.groupValues[1].toIntOrNull(); min = 15 }
+            pauneMatch != null -> {
+                val base = pauneMatch.groupValues[1].toIntOrNull()
+                if (base != null) { hr = if (base <= 1) 12 else base - 1; min = 45 }
+            }
+            bajeMinMatch != null -> { hr = bajeMinMatch.groupValues[1].toIntOrNull(); min = bajeMinMatch.groupValues[2].toIntOrNull() ?: 0 }
+            simpleMatch != null -> { hr = simpleMatch.groupValues[1].toIntOrNull(); min = 0 }
+            anyNum != null -> { hr = anyNum.groupValues[1].toIntOrNull(); min = 0 }
+        }
+        var h = hr ?: return null
+        if (h !in 0..23 || min !in 0..59) return null
+
+        val isPm = Regex("\\bpm\\b|p\\.m").containsMatchIn(norm) ||
+            norm.contains("sham") || norm.contains("shaam") || norm.contains("शाम") ||
+            norm.contains("raat") || norm.contains("रात") || norm.contains("dopahar") || norm.contains("दोपहर") ||
+            norm.contains("evening") || norm.contains("night")
+        val isAm = Regex("\\bam\\b|a\\.m").containsMatchIn(norm) ||
+            norm.contains("subah") || norm.contains("सुबह") || norm.contains("savere") || norm.contains("सवेरे") ||
+            norm.contains("morning")
+
+        if (isPm && h in 1..11) h += 12
+        else if (isAm && h == 12) h = 0
+        else if (!isPm && !isAm && h in 1..11) {
+            val nowH = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            if (nowH in 12..19 && (h + 12) > nowH) h += 12
+        }
+        return "$h:$min"
+    }
+
     private fun mentionsYouTube(q: String): Boolean =
         q.contains("youtube") || q.contains("you tube") || q.contains("यूट्यूब") || q.contains("युटुब") || q.contains("यूटुब") || q.contains("यू ट्यूब")
 
@@ -180,6 +253,29 @@ object CommandRouter {
         // 5. WhatsApp Fast-Path
         val waFast = extractWhatsAppFastPath(spokenText)
         if (waFast != null) return waFast
+
+        // 5.5 Direct Alarm Fast-Path ("8 baje ki alarm bharo/lagao/set karo")
+        if (q.contains("alarm") || q.contains("alaram") || q.contains("alram") || q.contains("अलार्म") || q.contains("अलाराम")) {
+            val parsed = parseAlarmTime(spokenText)
+            if (parsed != null) return BrainResponse("SET_ALARM", target = parsed, message = "JARVIS Alarm")
+            return BrainResponse("ALARM")
+        }
+
+        // 5.6 Direct Spotify Play Fast-Path (No flaky Vision Agent!)
+        if (mentionsSpotify(q)) {
+            val song = cleanMediaQuery(spokenText)
+            return if (song != null) BrainResponse("PLAY_SPOTIFY", target = song)
+            else BrainResponse("OPEN_APP", target = "spotify")
+        }
+
+        // 5.7 Direct YouTube Play Fast-Path (Bina Vision Agent me fail hue seedha play!)
+        val ytComplexAction = q.contains("comment") || q.contains("कमेंट") || q.contains("like") || q.contains("लाइक") ||
+            q.contains("subscribe") || q.contains("सब्सक्राइब") || q.contains("channel") || q.contains("चैनल") ||
+            q.contains("latest") || q.contains("लेटेस्ट") || q.contains("share") || q.contains("शेयर")
+        if (mentionsYouTube(q) && !ytComplexAction) {
+            val song = cleanMediaQuery(spokenText)
+            if (song != null) return BrainResponse("PLAY_YOUTUBE", target = song)
+        }
 
         // 6. Vision-Powered Multi-Step Autonomous Agent
         if (isMultiStepAgentTask(q)) {

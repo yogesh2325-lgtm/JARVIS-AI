@@ -1,0 +1,244 @@
+===1.XML===
+<?xml version="1.0" encoding="utf-8"?>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeAllMask"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagRequestFilterKeyEvents"
+    android:canPerformGestures="true"
+    android:canRequestFilterKeyEvents="true"
+    android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
+    android:notificationTimeout="100" />
+===2.MANIFEST_ALARM===
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+===3.VOL===
+        val hasMic = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) return
+        try {
+            val intent = Intent(context, JarvisOverlayService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ContextCompat.startForegroundService(context, intent)
+            } else {
+                context.startService(intent)
+            }
+        } catch (_: Exception) {}
+    }
+
+    // Engine 1: Accessibility Key Filter
+    fun handleKeyEvent(service: AccessibilityService, event: KeyEvent?): Boolean {
+        if (event == null || event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return false
+        val enabled = service.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean("vol_double_click_enabled", true)
+        if (!enabled) return false
+
+        lastA11yKeyMs = SystemClock.elapsedRealtime()
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            if (event.repeatCount > 0) {
+                cancelPendingVolume()
+                lowerVolumeOneStep(service)
+                return true
+            }
+            if (pendingVolDown != null) {
+                cancelPendingVolume()
+                fireTrigger(service)
+                return true
+            }
+            val appCtx = service.applicationContext
+            val task = Runnable {
+                pendingVolDown = null
+                lowerVolumeOneStep(appCtx)
+            }
+            pendingVolDown = task
+            mainHandler.postDelayed(task, 350L)
+            return true
+        }
+        return event.action == KeyEvent.ACTION_UP
+    }
+
+    // Engine 2: OEM-Proof System Volume Broadcast Fallback
+    fun registerVolumeObserver(context: Context) {
+        if (volReceiver != null) return
+        val recv = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent?) {
+                if (intent?.action != "android.media.VOLUME_CHANGED_ACTION") return
+                val enabled = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getBoolean("vol_double_click_enabled", true)
+                if (!enabled) return
+
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastA11yKeyMs < 900L) return
+                if (now - lastTriggerMs < 1400L) return
+
+                val newVol = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1)
+                val oldVol = intent.getIntExtra("android.media.EXTRA_PREV_VOLUME_STREAM_VALUE", -1)
+                if (newVol < 0 || oldVol < 0) return
+
+                if (newVol < oldVol) {
+                    val gap = now - lastBroadcastDownMs
+                    if (gap in 70L..700L) {
+===4.WAKE===
+31-
+32-    companion object {
+33-        private const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip"
+34-        private const val MODEL_ROOT_DIR = "vosk_en_in_model"
+35-        private const val SAMPLE_RATE = 16000
+36:        private const val WAKE_GRAMMAR = """["hey jarvis", "ok jarvis", "hi jarvis", "jarvis", "jarvish", "[unk]"]"""
+37-    }
+38-
+39-    fun isModelInstalled(): Boolean = findModelDir(File(context.filesDir, MODEL_ROOT_DIR)) != null
+40-
+41-    private fun findModelDir(dir: File): File? {
+--
+193-                        JSONObject(recognizer.result).optString("text", "")
+194-                    } else {
+195-                        JSONObject(recognizer.partialResult).optString("partial", "")
+196-                    }.lowercase()
+197-
+198:                    if (heard.contains("jarvis") || heard.contains("jarvish")) {
+199-                        val now = System.currentTimeMillis()
+200-                        if (now - lastTriggerTime > 2200L) {
+201-                            lastTriggerTime = now
+202-                            wakeTriggered = true
+203-                            isListening.set(false)
+===5.REELS===
+20-
+21-class JarvisHandsService : AccessibilityService() {
+22-
+23-    private val handler = Handler(Looper.getMainLooper())
+24-    private var autoScrollRunnable: Runnable? = null
+25-
+26-    private var lastVolDownTime = 0L
+27-    private var volKeyDown = false
+28-    private var singleVolRunnable: Runnable? = null
+29-    private var holdVolRunnable: Runnable? = null
+30-
+31-    // Smart Reel/Short End-Detection State
+32:    private var reelStartTimeMs = 0L
+33-    private var lastSwipeTimeMs = 0L
+34-    private var peakProgress = 0f
+35-    private var sawProgressOnThisReel = false
+36-    private var lastProgressSeen = -1f
+37-    private var lastActiveReelPkg = ""
+38-
+39-    @Volatile
+40-    private var lastExternalAppPackage: String = ""
+41-
+42-    companion object {
+43-        var instance: JarvisHandsService? = null
+44-        var isConnected by mutableStateOf(false)
+--
+147-                for (i in 0 until node.childCount) {
+148-                    walk(node.getChild(i))
+149-                    if (foundRatio != null) return
+150-                }
+151-            } catch (_: Exception) {}
+152-        }
+153-
+154-        walk(root)
+155-        return foundRatio
+156-    }
+157-
+158-    private fun resetReelTracking(now: Long) {
+159:        reelStartTimeMs = now
+160-        peakProgress = 0f
+161-        sawProgressOnThisReel = false
+162-        lastProgressSeen = -1f
+163-    }
+164-
+165-    fun captureScreenText(): String {
+166-        val root = rootInActiveWindow ?: return ""
+167-        val sb = StringBuilder()
+168-        fun walk(node: AccessibilityNodeInfo?) {
+169-            if (node == null || sb.length > 2600) return
+170-            val t = node.text?.toString()?.trim()
+171-            if (!t.isNullOrBlank() && t.length > 1) {
+--
+251-                        resetReelTracking(now)
+252-                        lastActiveReelPkg = ""
+253-                        handler.postDelayed(this, 800L)
+254-                        return
+255-                    }
+256-
+257-                    val curPkg = rootInActiveWindow?.packageName?.toString() ?: ""
+258-                    if (curPkg != lastActiveReelPkg) {
+259-                        lastActiveReelPkg = curPkg
+260-                        resetReelTracking(now)
+261-                    }
+262-
+263:                    val elapsed = now - reelStartTimeMs
+264-                    val sinceLastSwipe = now - lastSwipeTimeMs
+265-                    val progress = readActiveVideoProgress(rootInActiveWindow)
+266-
+267-                    var shouldScroll = false
+268-
+269-                    if (progress != null) {
+270-                        sawProgressOnThisReel = true
+271-                        if (progress > peakProgress) peakProgress = progress
+272-
+273-                        // Case 1: Reel/Short reached 94%+ completion
+274-                        if (progress >= 0.94f && elapsed >= 2500L && sinceLastSwipe >= 3000L) {
+275-                            shouldScroll = true
+===6.MUSIC_ALARM===
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-1-package com.yogesh.jarvis.ai
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-2-
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-3-object CommandRouter {
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-4-
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-5-    private val commonSearchFillers = setOf(
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-6-        "hey", "ok", "hi", "jarvis", "jarvish", "jarvi", "karvi",
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-7-        "जार्विस", "जारविश", "कार्वी",
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt:8:        "youtube", "you", "tube", "यूट्यूब", "युटुब", "यूटुब", "यू", "ट्यूब",
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-9-        "chrome", "क्रोम", "google", "गूगल",
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-10-        "pe", "par", "mein", "me", "on", "in", "पे", "पर", "में", "का", "की", "के",
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-11-        "search", "सर्च", "खोजो", "play", "प्ले", "chala", "chalao", "चला", "चलाओ",
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-12-        "lagao", "लगाओ", "dikhao", "दिखाओ", "open", "ओपन", "kholo", "खोलो",
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-13-        "karo", "करो", "kar", "कर", "do", "दो", "kardo", "करदो",
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-14-        "please", "plz", "mere", "liye", "मेरे", "लिए"
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-15-    )
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-16-
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt:17:    private fun mentionsYouTube(q: String): Boolean =
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt:18:        q.contains("youtube") || q.contains("you tube") || q.contains("यूट्यूब") || q.contains("युटुब") || q.contains("यूटुब") || q.contains("यू ट्यूब")
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-19-
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-20-    private fun mentionsChromeOrGoogle(q: String): Boolean =
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-21-        q.contains("chrome") || q.contains("क्रोम") || q.contains("google") || q.contains("गूगल")
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-22-
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-23-    private fun cleanSearchQuery(spokenText: String): String? {
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-24-        val words = spokenText.trim().split(Regex("\\s+")).filter { w ->
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-25-            val clean = w.lowercase().trim(',', '.', '?', '!')
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-26-            clean.isNotBlank() && clean !in commonSearchFillers
+--
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-97-        val isCurrentScreenOnly = q.contains("is video") || q.contains("ye video") || q.contains("this video") || q.contains("is reel") || q.contains("ye reel")
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-98-        val hasMultiTarget = !isCurrentScreenOnly && listOf(
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-99-            "latest", "लेटेस्ट", "new video", "नई वीडियो", "first video", "pehli video", "पहली वीडियो",
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-100-            "channel", "चैनल", "ki video", "ka video", "ke video", "की वीडियो", "का वीडियो",
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-101-            "ki reel", "ka reel", "khol kar", "kholkar", "खोलकर", "खोल कर",
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-102-            "search kar", "सर्च कर", "ja kar", "jakar", "जाकर", "play store", "flipkart", "amazon", "profile", "story"
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-103-        ).any { q.contains(it) }
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-104-        val hasAppAndAction = !isCurrentScreenOnly &&
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt:105:            (q.contains("youtube") || q.contains("यूट्यूब") || q.contains("instagram") || q.contains("इंस्टा") || q.contains("whatsapp") || q.contains("chrome") || q.contains("google")) &&
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-106-            (q.contains("comment") || q.contains("कमेंट") || q.contains("like") || q.contains("लाइक") || q.contains("subscribe") || q.contains("सब्सक्राइब") || q.contains("latest") || q.contains("लेटेस्ट") || q.contains("खोलकर") || q.contains("chalao") || q.contains("चलाओ") || q.contains("play") || q.contains("send") || q.contains("bhejo") || q.contains("भेजो"))
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-107-        return (hasMultiConnector && matchedActions >= 2) ||
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-108-            (matchedActions >= 2) ||
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-109-            (hasMultiTarget && (matchedActions >= 1 || q.contains("chalao") || q.contains("चलाओ") || q.contains("play") || q.contains("bhejo") || q.contains("भेजो") || q.contains("send") || q.contains("hello") || q.contains("हेलो"))) ||
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-110-            hasAppAndAction ||
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-111-            q.contains("follow") || q.contains("फॉलो") || q.contains("subscribe") || q.contains("सब्सक्राइब") ||
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-112-            (q.contains("instagram") && (q.contains("search") || q.contains("सर्च") || q.contains("comment") || q.contains("कमेंट")))
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-113-    }
+--
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-161-            val secs = explicitSecs ?: when {
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-162-                q.contains("fast") || q.contains("jaldi") || q.contains("तेज") -> "7"
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-163-                q.contains("slow") || q.contains("dheere") || q.contains("धीरे") -> "22"
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-164-                else -> "15"
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-165-            }
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-166-            val appHint = when {
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-167-                (q.contains("instagram") || q.contains("insta") || q.contains("इंस्टा")) &&
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-168-                    (q.contains("khol") || q.contains("open") || q.contains("खोल") || q.contains("ओपन")) -> "instagram"
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt:169:                mentionsYouTube(q) && (q.contains("khol") || q.contains("open") || q.contains("खोल") || q.contains("ओपन")) -> "youtube"
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-170-                else -> ""
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-171-            }
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-172-            val replyText = if (explicitSecs != null) "Auto-Reel ON! Har $secs second mein scroll karunga."
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-173-            else "Smart Auto-Reel ON! Reel ya Short puri hote hi apne aap scroll kar dunga."
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-174-            return BrainResponse("AUTO_SCROLL_START", target = secs, message = appHint, reply = replyText)
+app/src/main/java/com/yogesh/jarvis/ai/CommandRouter.kt-175-        }

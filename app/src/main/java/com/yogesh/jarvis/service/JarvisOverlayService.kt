@@ -194,6 +194,7 @@ class JarvisOverlayService : Service() {
     }
 
     private fun speakBg(text: String) {
+        voskWakeEngine.stop()
         if (text.isNotBlank() && com.yogesh.jarvis.features.JarvisVoiceCloneManager.isClonedVoiceReady(this)) {
             com.yogesh.jarvis.features.JarvisVoiceCloneManager.speakWithClonedVoice(this, text) {
                 mainHandler.post {
@@ -308,7 +309,7 @@ class JarvisOverlayService : Service() {
             }
             val notification = builder
                 .setContentTitle(com.yogesh.jarvis.features.JarvisProfileManager.getAiName(this) + " Active")
-                .setContentText("Volume Down 2x dabao ya Hey Jarvis bolo")
+                .setContentText("Volume Down dabao ya Hey Jarvis bolo")
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .build()
             val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -621,7 +622,9 @@ class JarvisOverlayService : Service() {
                 JarvisSoundFx.playSuccessChime(this)
                 speakBg(msg)
             }
-            "YOUTUBE_SEARCH" -> speakBg(phoneController.searchInYouTube(res.target))
+            "PLAY_SPOTIFY" -> speakBg(com.yogesh.jarvis.features.JarvisQuickFixHelper.playSpotify(this, res.target))
+            "PLAY_YOUTUBE" -> speakBg(com.yogesh.jarvis.features.JarvisQuickFixHelper.playYouTube(this, res.target))
+            "YOUTUBE_SEARCH" -> speakBg(com.yogesh.jarvis.features.JarvisQuickFixHelper.playYouTube(this, res.target))
             "YOUTUBE_COMMENT" -> {
                 if (hands == null) { speakBg("Pehle Hands permission on karo."); return }
                 mainHandler.postDelayed({ hands.postYouTubeComment(res.message) { _, s -> speakBg(s) } }, 350L)
@@ -657,7 +660,8 @@ class JarvisOverlayService : Service() {
             "OPEN_APP" -> speakBg(phoneController.openAppByName(res.target))
             "CAMERA" -> speakBg(phoneController.openCamera())
             "TIMER" -> speakBg(phoneController.setTimer(res.target.toIntOrNull() ?: 5))
-            "ALARM" -> speakBg(phoneController.openAlarmApp())
+            "SET_ALARM" -> speakBg(com.yogesh.jarvis.features.JarvisQuickFixHelper.setAlarm(this, res.target, res.message))
+            "ALARM" -> speakBg(if (res.target.contains(":")) com.yogesh.jarvis.features.JarvisQuickFixHelper.setAlarm(this, res.target, res.message) else phoneController.openAlarmApp())
             "SETTINGS_WIFI" -> speakBg(phoneController.openSettings("WIFI"))
             "SETTINGS_BLUETOOTH" -> speakBg(phoneController.openSettings("BLUETOOTH"))
             "SETTINGS_GENERAL" -> speakBg(phoneController.openSettings("GENERAL"))

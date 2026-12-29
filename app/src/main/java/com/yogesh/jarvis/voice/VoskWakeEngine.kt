@@ -17,6 +17,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
+import kotlin.math.sqrt
 
 class VoskWakeEngine(private val context: Context) {
 
@@ -33,7 +34,9 @@ class VoskWakeEngine(private val context: Context) {
         private const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip"
         private const val MODEL_ROOT_DIR = "vosk_en_in_model"
         private const val SAMPLE_RATE = 16000
-        private const val WAKE_GRAMMAR = """["hey jarvis", "ok jarvis", "hi jarvis", "jarvis", "jarvish", "[unk]"]"""
+        private const val WAKE_GRAMMAR = """["hey jarvis", "ok jarvis", "hi jarvis", "hello jarvis", "jarvis", "hello", "haan", "kya", "nahi", "theek", "acha", "bhai", "arey", "chalo", "sun", "[unk]"]"""
+        private val STRONG_PHRASE = Regex("""\b(hey|ok|hi|hello)\s+jarvis\b""")
+        private val EXACT_SINGLE = Regex("""^\s*jarvis\s*$""")
     }
 
     fun isModelInstalled(): Boolean = findModelDir(File(context.filesDir, MODEL_ROOT_DIR)) != null
@@ -143,6 +146,16 @@ class VoskWakeEngine(private val context: Context) {
         }.start()
     }
 
+    private fun calcRms(buf: ShortArray, len: Int): Double {
+        if (len <= 0) return 0.0
+        var sum = 0.0
+        for (i in 0 until len) {
+            val v = buf[i].toDouble()
+            sum += v * v
+        }
+        return sqrt(sum / len)
+    }
+
     @SuppressLint("MissingPermission")
     private fun startListeningThread(
         modelDir: File,
@@ -176,7 +189,7 @@ class VoskWakeEngine(private val context: Context) {
 
                 if (recorder.state != AudioRecord.STATE_INITIALIZED) {
                     isListening.set(false)
-        com.yogesh.jarvis.features.JarvisWakeHelper.onStopCalled()
+                    com.yogesh.jarvis.features.JarvisWakeHelper.onStopCalled()
                     mainHandler.post { onError("Hardware mic initialize nahi ho paya.") }
                     return@Thread
                 }
@@ -185,24 +198,50 @@ class VoskWakeEngine(private val context: Context) {
                 mainHandler.post { onStatus("OFFLINE 'HEY JARVIS' ACTIVE") }
 
                 val shortBuf = ShortArray(2048)
+                var partialStreak = 0
+                var recentSpeechFrames = 0
+
                 while (isListening.get() && !Thread.currentThread().isInterrupted) {
                     val read = recorder.read(shortBuf, 0, shortBuf.size)
                     if (read <= 0) continue
 
-                    val heard = if (recognizer.acceptWaveForm(shortBuf, read)) {
+                    val rms = calcRms(shortBuf, read)
+                    if (rms > 260.0) recentSpeechFrames = 8 else if (recentSpeechFrames > 0) recentSpeechFrames--
+
+                    val isFinal = recognizer.acceptWaveForm(shortBuf, read)
+                    val heard = if (isFinal) {
                         JSONObject(recognizer.result).optString("text", "")
                     } else {
                         JSONObject(recognizer.partialResult).optString("partial", "")
-                    }.lowercase()
+                    }.lowercase().trim()
 
-                    if (heard.contains("jarvis") || heard.contains("jarvish")) {
+                    if (heard.isBlank() || heard == "[unk]") {
+                        if (isFinal) partialStreak = 0
+                        continue
+                    }
+
+                    val matched = if (isFinal) {
+                        partialStreak = 0
+                        recentSpeechFrames > 0 && (STRONG_PHRASE.containsMatchIn(heard) || EXACT_SINGLE.matches(heard))
+                    } else {
+                        if (STRONG_PHRASE.containsMatchIn(heard) && recentSpeechFrames > 0) {
+                            partialStreak++
+                            partialStreak >= 2
+                        } else {
+                            partialStreak = 0
+                            false
+                        }
+                    }
+
+                    if (matched) {
                         val now = System.currentTimeMillis()
-                        if (now - lastTriggerTime > 2200L) {
+                        if (now - lastTriggerTime > 2800L) {
                             lastTriggerTime = now
                             wakeTriggered = true
                             isListening.set(false)
                             break
                         } else {
+                            partialStreak = 0
                             recognizer.reset()
                         }
                     }
@@ -219,7 +258,7 @@ class VoskWakeEngine(private val context: Context) {
             }
 
             if (wakeTriggered) {
-                    com.yogesh.jarvis.features.JarvisWakeHelper.onWakeTriggered(com.yogesh.jarvis.features.JarvisCrashGuard.appContext) { isListening.get() }
+                com.yogesh.jarvis.features.JarvisWakeHelper.onWakeTriggered(com.yogesh.jarvis.features.JarvisCrashGuard.appContext) { isListening.get() }
                 mainHandler.post { onWakeDetected() }
             }
         }

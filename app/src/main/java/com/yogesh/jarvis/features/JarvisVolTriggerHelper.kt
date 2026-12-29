@@ -10,8 +10,6 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -22,14 +20,11 @@ import com.yogesh.jarvis.service.JarvisOverlayService
 
 object JarvisVolTriggerHelper {
     private const val PREFS = "jarvis_ultra_prefs"
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var pendingVolDown: Runnable? = null
     private var volReceiver: BroadcastReceiver? = null
 
     @Volatile var isOverlayRunning: Boolean = false
     @Volatile var pendingAutoMic: Boolean = false
     @Volatile private var lastA11yKeyMs: Long = 0L
-    @Volatile private var lastBroadcastDownMs: Long = 0L
     @Volatile private var lastTriggerMs: Long = 0L
 
     fun ensureKeyFilterFlag(service: AccessibilityService) {
@@ -61,7 +56,7 @@ object JarvisVolTriggerHelper {
         } catch (_: Exception) {}
     }
 
-    // Engine 1: Accessibility Key Filter
+    // Engine 1: Accessibility 1-Click Volume Down Trigger (Hold lowers volume)
     fun handleKeyEvent(service: AccessibilityService, event: KeyEvent?): Boolean {
         if (event == null || event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return false
         val enabled = service.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -71,28 +66,16 @@ object JarvisVolTriggerHelper {
         lastA11yKeyMs = SystemClock.elapsedRealtime()
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (event.repeatCount > 0) {
-                cancelPendingVolume()
                 lowerVolumeOneStep(service)
                 return true
             }
-            if (pendingVolDown != null) {
-                cancelPendingVolume()
-                fireTrigger(service)
-                return true
-            }
-            val appCtx = service.applicationContext
-            val task = Runnable {
-                pendingVolDown = null
-                lowerVolumeOneStep(appCtx)
-            }
-            pendingVolDown = task
-            mainHandler.postDelayed(task, 350L)
+            fireTrigger(service)
             return true
         }
         return event.action == KeyEvent.ACTION_UP
     }
 
-    // Engine 2: OEM-Proof System Volume Broadcast Fallback
+    // Engine 2: OEM-Proof 1-Click Broadcast Fallback
     fun registerVolumeObserver(context: Context) {
         if (volReceiver != null) return
         val recv = object : BroadcastReceiver() {
@@ -104,21 +87,15 @@ object JarvisVolTriggerHelper {
 
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastA11yKeyMs < 900L) return
-                if (now - lastTriggerMs < 1400L) return
+                if (now - lastTriggerMs < 1300L) return
 
                 val newVol = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1)
                 val oldVol = intent.getIntExtra("android.media.EXTRA_PREV_VOLUME_STREAM_VALUE", -1)
                 if (newVol < 0 || oldVol < 0) return
 
                 if (newVol < oldVol) {
-                    val gap = now - lastBroadcastDownMs
-                    if (gap in 70L..700L) {
-                        lastBroadcastDownMs = 0L
-                        restoreVolumeTwoSteps(ctx)
-                        fireTrigger(ctx)
-                    } else {
-                        lastBroadcastDownMs = now
-                    }
+                    restoreVolumeOneStep(ctx)
+                    fireTrigger(ctx)
                 }
             }
         }
@@ -137,15 +114,10 @@ object JarvisVolTriggerHelper {
 
     private fun fireTrigger(context: Context) {
         val now = SystemClock.elapsedRealtime()
-        if (now - lastTriggerMs < 1000L) return
+        if (now - lastTriggerMs < 850L) return
         lastTriggerMs = now
         vibrateShort(context)
         triggerJarvisSafely(context)
-    }
-
-    private fun cancelPendingVolume() {
-        pendingVolDown?.let { mainHandler.removeCallbacks(it) }
-        pendingVolDown = null
     }
 
     private fun lowerVolumeOneStep(context: Context) {
@@ -159,10 +131,9 @@ object JarvisVolTriggerHelper {
         } catch (_: Exception) {}
     }
 
-    private fun restoreVolumeTwoSteps(context: Context) {
+    private fun restoreVolumeOneStep(context: Context) {
         try {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            am.adjustSuggestedStreamVolume(AudioManager.ADJUST_RAISE, AudioManager.USE_DEFAULT_STREAM_TYPE, 0)
             am.adjustSuggestedStreamVolume(AudioManager.ADJUST_RAISE, AudioManager.USE_DEFAULT_STREAM_TYPE, 0)
         } catch (_: Exception) {}
     }

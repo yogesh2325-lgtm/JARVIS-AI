@@ -155,10 +155,11 @@ object JarvisBrainExecutor {
                 val i = Intent(AlarmClock.ACTION_SET_ALARM).apply {
                     putExtra(AlarmClock.EXTRA_HOUR, hr)
                     putExtra(AlarmClock.EXTRA_MINUTES, min)
-                    putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                    putExtra(AlarmClock.EXTRA_SKIP_UI, true)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 safeStart(context, i)
+                JarvisQuickFixHelper.scheduleAlarmSaveTap()
             }
             "TIMER" -> {
                 val secs = step.optInt("seconds", 60).coerceIn(1, 86400)

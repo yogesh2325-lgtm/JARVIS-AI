@@ -535,7 +535,9 @@ fun JarvisMainScreen(
                 JarvisSoundFx.playSuccessChime(context)
                 reply(msg)
             }
-            "YOUTUBE_SEARCH" -> reply(phoneController.searchInYouTube(res.target))
+            "PLAY_SPOTIFY" -> reply(com.yogesh.jarvis.features.JarvisQuickFixHelper.playSpotify(context, res.target))
+            "PLAY_YOUTUBE" -> reply(com.yogesh.jarvis.features.JarvisQuickFixHelper.playYouTube(context, res.target))
+            "YOUTUBE_SEARCH" -> reply(com.yogesh.jarvis.features.JarvisQuickFixHelper.playYouTube(context, res.target))
             "YOUTUBE_COMMENT" -> {
                 if (hands == null) { openAccessibilitySettings(); return }
                 reply("YouTube video par comment type kar raha hoon.")
@@ -552,7 +554,8 @@ fun JarvisMainScreen(
             "VOLUME_DOWN" -> reply(phoneController.adjustVolume("DOWN"))
             "VOLUME_MUTE" -> reply(phoneController.adjustVolume("MUTE"))
             "CAMERA" -> reply(phoneController.openCamera())
-            "ALARM" -> reply(phoneController.openAlarmApp())
+            "SET_ALARM" -> reply(com.yogesh.jarvis.features.JarvisQuickFixHelper.setAlarm(context, res.target, res.message))
+            "ALARM" -> reply(if (res.target.contains(":")) com.yogesh.jarvis.features.JarvisQuickFixHelper.setAlarm(context, res.target, res.message) else phoneController.openAlarmApp())
             "SETTINGS_WIFI" -> reply(phoneController.openSettings("WIFI"))
             "SETTINGS_BLUETOOTH" -> reply(phoneController.openSettings("BLUETOOTH"))
             "SETTINGS_GENERAL" -> reply(phoneController.openSettings("GENERAL"))
