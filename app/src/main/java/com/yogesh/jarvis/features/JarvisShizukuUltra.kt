@@ -187,7 +187,7 @@ object JarvisShizukuUltra {
         }
 
         // 10. SILENT PERMISSION AUTO-GRANT FOR JARVIS
-        if (hasAny(q, "saari permission", "all permission", "permission grant", "auto grant", "permissions de do")) {
+        if (hasAny(q, "saari permission", "sari permission", "all permission", "permission grant", "auto grant", "permissions de do", "permission de do", "permission do", "permissions do", "permission allow")) {
             runShizukuBg(onReply) { grantJarvisSilentPermissions(context) }
             return true
         }
