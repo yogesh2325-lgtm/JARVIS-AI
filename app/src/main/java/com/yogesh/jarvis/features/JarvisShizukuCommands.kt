@@ -29,6 +29,8 @@ object JarvisShizukuCommands {
         val q = rawQuery.lowercase(Locale.ROOT).trim()
         if (q.isEmpty()) return false
 
+        if (JarvisPowerSuite.tryHandle(context, rawQuery, onReply)) return true
+
         // 0. Smart Music & Lyrics Player (Spotify + YouTube)
         if (JarvisMusicPlayer.tryHandle(context, rawQuery, onReply)) return true
 

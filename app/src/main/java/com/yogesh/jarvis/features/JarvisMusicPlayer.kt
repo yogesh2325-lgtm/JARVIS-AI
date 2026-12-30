@@ -32,7 +32,6 @@ object JarvisMusicPlayer {
         val q = rawQuery.lowercase(Locale.ROOT).trim()
         if (q.isEmpty()) return false
 
-        // Do not hijack basic pause/resume/next/prev or force-stop commands
         if (hasAny(q, "pause", "resume", "next song", "agla gaana", "previous song", "pichla gaana", "force stop", "band kar")) {
             return false
         }
@@ -252,7 +251,6 @@ object JarvisMusicPlayer {
             return
         }
 
-        // Auto-Play Safeguard: if Spotify opened search/track screen without starting audio, use Vision-Tap
         if (JarvisShizukuHelper.hasPermission()) {
             try { Thread.sleep(4200) } catch (_: Throwable) {}
             if (!isMusicPlaying(context)) {
@@ -294,11 +292,7 @@ object JarvisMusicPlayer {
         onReply("YouTube par $label chala raha hoon.")
 
         val videoId = fetchFirstYouTubeVideoId("${track.query} song")
-        val targetUri = if (videoId != null) {
-            "https://www.youtube.com/watch?v=$videoId"
-        } else {
-            null
-        }
+        val targetUri = if (videoId != null) "https://www.youtube.com/watch?v=$videoId" else null
 
         var launched = false
         if (targetUri != null) {
@@ -325,7 +319,6 @@ object JarvisMusicPlayer {
                 }
             }
         } else {
-            // Fallback to MEDIA_PLAY_FROM_SEARCH if YouTube HTML lookup failed
             if (JarvisShizukuHelper.hasPermission()) {
                 val cmd = "am start -a android.media.action.MEDIA_PLAY_FROM_SEARCH -p $YOUTUBE_PKG --es query ${shQuote(track.query)}"
                 launched = JarvisShizukuHelper.exec(cmd) != null
