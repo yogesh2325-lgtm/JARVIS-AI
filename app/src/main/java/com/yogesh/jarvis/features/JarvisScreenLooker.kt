@@ -61,7 +61,7 @@ object JarvisScreenLooker {
 
                 val body = JSONObject().put(
                     "contents",
-                    JSONArray().put(JSONObject().put("parts", parts))
+                    JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
                 )
 
                 val url = URL(if (apiKey.trim().startsWith("AQ.")) "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=${apiKey.trim()}" else "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey.trim()}")

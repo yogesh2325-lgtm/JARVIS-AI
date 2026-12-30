@@ -3,6 +3,8 @@ package com.yogesh.jarvis.features
 import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Resources
+import android.graphics.Rect
 import android.media.AudioManager
 import android.net.Uri
 import android.provider.MediaStore
@@ -16,6 +18,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import kotlin.math.abs
 
 object JarvisMusicPlayer {
     private const val MODEL = "gemini-2.5-flash"
@@ -29,6 +32,12 @@ object JarvisMusicPlayer {
         val isLyricsLookup: Boolean
     )
 
+    private data class SpotifySongRow(
+        val node: AccessibilityNodeInfo,
+        val rect: Rect,
+        val combinedText: String
+    )
+
     private fun hasAny(s: String, vararg keys: String): Boolean = keys.any { s.contains(it) }
 
     fun tryHandle(context: Context?, rawQuery: String, onReply: (String) -> Unit): Boolean {
@@ -39,10 +48,16 @@ object JarvisMusicPlayer {
             return false
         }
 
-        val mentionsSpotify = hasAny(q, "spotify", "spotifi", "spotyfy")
-        val mentionsYouTube = hasAny(q, "youtube", "you tube", "yt par", "yt pe", "yt mein", "yt me")
-        val hasPlayVerb = hasAny(q, "play", "chalao", "chala do", "chala", "bajao", "baja do", "sunao", "suna do", "lagao", "laga do")
-        val hasMusicWord = hasAny(q, "song", "gaana", "gana", "music", "track", "lyrics", "line")
+        val mentionsSpotify = hasAny(q, "spotify", "spotifi", "spotyfy", "स्पॉटिफाई", "स्पोटिफाई", "स्पॉटिफ़ाई")
+        val mentionsYouTube = hasAny(q, "youtube", "you tube", "yt par", "yt pe", "yt mein", "yt me", "यूट्यूब")
+        val hasPlayVerb = hasAny(
+            q, "play", "chalao", "chala do", "chala", "bajao", "baja do", "sunao", "suna do", "lagao", "laga do",
+            "प्ले", "चलाओ", "चला दो", "बजाओ", "बजा दो", "सुनाओ", "लगाओ"
+        )
+        val hasMusicWord = hasAny(
+            q, "song", "gaana", "gana", "music", "track", "lyrics", "line",
+            "गाना", "सॉन्ग", "म्यूजिक", "लिरिक्स"
+        )
 
         if (!hasPlayVerb) return false
         if (!mentionsSpotify && !mentionsYouTube && !hasMusicWord) return false
@@ -50,13 +65,13 @@ object JarvisMusicPlayer {
         val cleaned = extractSpokenMusicHint(rawQuery)
         if (cleaned.length < 2) return false
 
-        val isLyricsHint = hasAny(q, "lyrics", "line", "jisme", "bol aate", "wo gaana", "woh gaana", "vo gaana") ||
-            cleaned.split(" ").size >= 5
+        val isLyricsHint = hasAny(q, "lyrics", "लिरिक्स", "line", "jisme", "bol aate", "wo gaana", "woh gaana", "vo gaana") ||
+            cleaned.split(" ").size >= 4
 
         val targetPlatform = when {
             mentionsSpotify -> "spotify"
             mentionsYouTube -> "youtube"
-            hasAny(q, "video") -> "youtube"
+            hasAny(q, "video", "वीडियो") -> "youtube"
             isAppInstalled(context, SPOTIFY_PKG) -> "spotify"
             else -> "youtube"
         }
@@ -82,13 +97,16 @@ object JarvisMusicPlayer {
             "(?i)\\b(hey\\s+jarvis|jarvis)\\b",
             "(?i)\\b(spotify|spotifi|spotyfy|youtube|you\\s+tube|yt)\\b",
             "(?i)\\b(play\\s+karo|play\\s+kar\\s+do|play\\s+kar|play|chalao|chala\\s+do|chala\\s+de|chala|bajao|baja\\s+do|sunao|suna\\s+do|lagao|laga\\s+do)\\b",
-            "(?i)\\b(open|kholo|khol|search|dhundho|find|and|aur|kar|karo|karke|start|par|pe|mein|me|on|in|wala|wali|wale|vo|wo|woh|ek|please|plz|bhai|name|naam)\\b",
-            "(?i)\\b(gaana|gana|song|music|video|track)\\b"
+            "(?i)\\b(open|kholo|khol|search|dhundho|find|and|kar|karo|karke|start|par|pe|mein|me|on|in|wala|wali|wale|vo|wo|woh|ek|please|plz|bhai|name|naam)\\b",
+            "(?i)\\b(gaana|gana|song|music|video|track)\\b",
+            "(हे\\s+जार्विस|जार्विस|स्पॉटिफाई|स्पोटिफाई|स्पॉटिफ़ाई|यूट्यूब|प्ले\\s+करो|प्ले|चलाओ|चला\\s+दो|बजाओ|बजा\\s+दो|सुनाओ|लगाओ|गाना|सॉन्ग|म्यूजिक|वीडियो)"
         )
         for (p in stripPatterns) {
             s = s.replace(Regex(p), " ")
         }
-        return s.replace(Regex("\\s+"), " ").trim()
+        s = s.replace(Regex("\\s+"), " ").trim()
+        s = s.replace(Regex("^(?i)(और|पर|में|मे|aur|par|pe)\\s+"), "").trim()
+        return s
     }
 
     private fun isAppInstalled(context: Context?, pkg: String): Boolean {
@@ -103,16 +121,16 @@ object JarvisMusicPlayer {
     private fun resolveApiKey(context: Context?): String {
         if (context != null) {
             try {
+                val sp = context.getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
+                val v = sp.getString("gemini_api_key", "")?.trim() ?: ""
+                if (v.isNotEmpty()) return v
+            } catch (_: Throwable) {}
+            try {
                 val resId = context.resources.getIdentifier("jarvis_vision_key", "string", context.packageName)
                 if (resId != 0) {
                     val v = context.getString(resId).trim()
                     if (v.isNotEmpty()) return v
                 }
-            } catch (_: Throwable) {}
-            try {
-                val sp = context.getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
-                val v = sp.getString("gemini_api_key", "")?.trim() ?: ""
-                if (v.isNotEmpty()) return v
             } catch (_: Throwable) {}
         }
         return JarvisShizukuHelper.exec(
@@ -126,15 +144,15 @@ object JarvisMusicPlayer {
         if (apiKey.isEmpty()) return fallback
 
         val modeRule = if (isLyrics) {
-            "The user spoke lyrics or a description of a song. Identify the EXACT official song title and primary singer/movie."
+            "The user spoke song lyrics (often in Hindi Devanagari or Hinglish with speech-to-text typos, including viral/indie Indian songs like 'Billori chunariya udi udi jaye re' -> 'Udi Udi' by 'Aneesh, Sarkar'). Identify the EXACT official song title and primary artist in Roman English letters."
         } else {
-            "The user spoke the EXACT SONG NAME (possibly with small Hindi/English speech-to-text spelling typos like 'udu udi' -> 'Udi Udi Jaye'). NEVER substitute a different or similar song! Preserve the exact song they asked for and only fix obvious spelling typos + add its exact primary singer/movie."
+            "The user spoke the EXACT SONG NAME (possibly with small Hindi/English speech-to-text typos). NEVER substitute a different or similar song! Preserve the exact song they asked for in clean Roman English letters and add its primary artist/movie."
         }
 
         val prompt = """
             $modeRule
             Return ONLY valid JSON with no extra text:
-            {"title":"exact official song title","artist":"primary singer or movie","query":"exact title and artist"}
+            {"title":"exact official song title in Roman English","artist":"primary singer or movie","query":"short clean search query"}
             User input: "$hint"
         """.trimIndent()
 
@@ -213,6 +231,115 @@ object JarvisMusicPlayer {
         }
     }
 
+    private fun collectNodeText(root: AccessibilityNodeInfo): String {
+        val sb = StringBuilder()
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.add(root to 0)
+        var count = 0
+        while (queue.isNotEmpty() && count < 24) {
+            val (n, depth) = queue.removeFirst()
+            count++
+            val t = n.text?.toString()?.trim()
+            if (!t.isNullOrEmpty()) sb.append(t).append(" | ")
+            val d = n.contentDescription?.toString()?.trim()
+            if (!d.isNullOrEmpty() && d != t) sb.append(d).append(" | ")
+            if (depth < 4) {
+                for (i in 0 until n.childCount) {
+                    n.getChild(i)?.let { queue.add(it to (depth + 1)) }
+                }
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun tryTapBestSpotifySongRow(track: ResolvedTrack): Boolean {
+        val root = try { JarvisHandsService.instance?.rootInActiveWindow } catch (_: Throwable) { null } ?: return false
+        val dm = Resources.getSystem().displayMetrics
+        val screenW = dm.widthPixels.coerceAtLeast(720)
+        val screenH = dm.heightPixels.coerceAtLeast(1280)
+        val minY = (screenH * 0.14f).toInt()
+        val maxY = (screenH * 0.77f).toInt()
+
+        val rawCandidates = mutableListOf<SpotifySongRow>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+
+        while (queue.isNotEmpty() && visited < 280) {
+            val n = queue.removeFirst()
+            visited++
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+
+            if (!n.isVisibleToUser || n.isEditable) continue
+            val r = Rect()
+            n.getBoundsInScreen(r)
+            if (r.top < minY || r.bottom > maxY) continue
+            if (r.width() < (screenW * 0.52f).toInt()) continue
+            if (r.height() !in 65..430) continue
+            if (!n.isClickable && n.childCount == 0) continue
+
+            val text = collectNodeText(n).lowercase(Locale.ROOT)
+            if (text.length < 4) continue
+
+            val isSongRow = text.contains("song •") || text.contains("song ·") ||
+                text.contains("song,") || Regex("\\bsong\\b").containsMatchIn(text)
+            val isNonSong = text.contains("playlist") || text.contains("episode") ||
+                text.contains("podcast") || text.contains("audiobook") || text.contains("profile")
+            if (!isSongRow || isNonSong) continue
+
+            val existingIdx = rawCandidates.indexOfFirst { abs(it.rect.centerY() - r.centerY()) < 55 }
+            if (existingIdx >= 0) {
+                val prev = rawCandidates[existingIdx]
+                if (r.height() < prev.rect.height() || (n.isClickable && !prev.node.isClickable)) {
+                    rawCandidates[existingIdx] = SpotifySongRow(n, r, text)
+                }
+            } else {
+                rawCandidates.add(SpotifySongRow(n, r, text))
+            }
+        }
+
+        if (rawCandidates.isEmpty()) return false
+
+        val sorted = rawCandidates.sortedBy { it.rect.top }
+        val titleTokens = track.title.lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9\\u0900-\\u097F\\s]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.length >= 2 }
+        val artistTokens = track.artist.lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.length >= 3 }
+
+        var bestRow = sorted.first()
+        var bestScore = Int.MIN_VALUE
+
+        for ((idx, row) in sorted.withIndex()) {
+            var score = 140 - (idx * 35)
+            if (row.combinedText.contains("lyrics:")) score -= 50
+            for (tok in titleTokens) {
+                if (row.combinedText.contains(tok)) score += 28
+            }
+            if (track.title.length >= 3 && row.combinedText.contains(track.title.lowercase(Locale.ROOT))) {
+                score += 45
+            }
+            for (at in artistTokens) {
+                if (row.combinedText.contains(at)) score += 16
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestRow = row
+            }
+        }
+
+        if (JarvisShizukuHelper.hasPermission()) {
+            val tapX = bestRow.rect.left + (bestRow.rect.width() / 3)
+            val tapY = bestRow.rect.centerY()
+            JarvisShizukuHelper.tap(tapX, tapY)
+            return true
+        }
+        return bestRow.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
     private fun tryTapExactSongViaAccessibility(title: String): Boolean {
         val root = try { JarvisHandsService.instance?.rootInActiveWindow } catch (_: Throwable) { null } ?: return false
         val tokens = title.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.length >= 2 }
@@ -251,34 +378,21 @@ object JarvisMusicPlayer {
         }
 
         val label = if (track.artist.isNotEmpty()) "${track.title} by ${track.artist}" else track.title
-        onReply("Spotify par exact $label chala raha hoon.")
+        onReply("Spotify par $label chala raha hoon.")
 
-        val exactQuery = track.title
+        val encoded = URLEncoder.encode(track.query, "UTF-8").replace("+", "%20")
+        val searchUri = "spotify:search:$encoded"
+
         var launched = false
         if (JarvisShizukuHelper.hasPermission()) {
-            val cmd = buildString {
-                append("am start -a android.media.action.MEDIA_PLAY_FROM_SEARCH ")
-                append("-p ").append(SPOTIFY_PKG).append(" ")
-                append("--es query ").append(shQuote(track.query)).append(" ")
-                append("--es android.intent.extra.title ").append(shQuote(exactQuery)).append(" ")
-                if (track.artist.isNotEmpty()) {
-                    append("--es android.intent.extra.artist ").append(shQuote(track.artist)).append(" ")
-                }
-                append("--es android.intent.extra.focus ").append(shQuote("vnd.android.cursor.item/audio"))
-            }
+            val cmd = "am start -a android.intent.action.VIEW -d ${shQuote(searchUri)} -p $SPOTIFY_PKG"
             launched = JarvisShizukuHelper.exec(cmd) != null
         }
 
         if (!launched && context != null) {
             try {
-                val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(searchUri)).apply {
                     `package` = SPOTIFY_PKG
-                    putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/audio")
-                    putExtra(SearchManager.QUERY, track.query)
-                    putExtra(MediaStore.EXTRA_MEDIA_TITLE, exactQuery)
-                    if (track.artist.isNotEmpty()) {
-                        putExtra(MediaStore.EXTRA_MEDIA_ARTIST, track.artist)
-                    }
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(intent)
@@ -291,18 +405,21 @@ object JarvisMusicPlayer {
             return
         }
 
-        try { Thread.sleep(3600) } catch (_: Throwable) {}
-        if (!isMusicPlaying(context)) {
-            val tapped = tryTapExactSongViaAccessibility(track.title)
-            if (tapped) {
-                try { Thread.sleep(1600) } catch (_: Throwable) {}
+        try { Thread.sleep(1800) } catch (_: Throwable) {}
+        var tapped = false
+        for (attempt in 0 until 11) {
+            if (tryTapBestSpotifySongRow(track)) {
+                tapped = true
+                break
             }
-            if (!isMusicPlaying(context) && JarvisShizukuHelper.hasPermission()) {
-                JarvisShizukuVision.findAndTapTarget(
-                    context,
-                    "the exact song row titled '${track.title}' under Songs or Top result, or the green Play button"
-                )
-            }
+            try { Thread.sleep(500) } catch (_: Throwable) {}
+        }
+
+        if (!tapped && JarvisShizukuHelper.hasPermission()) {
+            JarvisShizukuVision.findAndTapTarget(
+                context,
+                "the very FIRST Song row near the top of the Spotify results list labeled 'Song' (matching '${track.title}' if visible, NEVER tap Playlists, Episodes, or the bottom mini-player)"
+            )
         }
     }
 

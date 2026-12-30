@@ -34,9 +34,9 @@ class VoskWakeEngine(private val context: Context) {
         private const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip"
         private const val MODEL_ROOT_DIR = "vosk_en_in_model"
         private const val SAMPLE_RATE = 16000
-        private const val WAKE_GRAMMAR = """["hey jarvis", "hi jarvis", "he jarvis", "a jarvis", "hey jarvish", "hey jarves", "ok jarvis", "okay jarvis", "ok jarvis", "hi jarvis", "hello jarvis", "jarvis", "hello", "haan", "kya", "nahi", "theek", "acha", "bhai", "arey", "chalo", "sun", "[unk]"]"""
-        private val STRONG_PHRASE = Regex("""\b(hey|ok|hi|hello)\s+jarvis\b""")
-        private val EXACT_SINGLE = Regex("""^\s*jarvis\s*$""")
+        private const val WAKE_GRAMMAR = """["hey jarvis", "hi jarvis", "he jarvis", "a jarvis", "hey jarvish", "hey jarves", "ok jarvis", "okay jarvis", "hello jarvis", "jarvis", "hello", "haan", "kya", "nahi", "theek", "acha", "bhai", "arey", "chalo", "sun", "[unk]"]"""
+        private val STRONG_PHRASE = Regex("""\b(hey|hi|he|a|ok|okay|hello)\s+(jarvis|jarvish|jarves)\b""")
+        private val EXACT_SINGLE = Regex("""^\s*(jarvis|jarvish|jarves)\s*$""")
     }
 
     fun isModelInstalled(): Boolean = findModelDir(File(context.filesDir, MODEL_ROOT_DIR)) != null
@@ -58,6 +58,7 @@ class VoskWakeEngine(private val context: Context) {
         onWakeDetected: () -> Unit,
         onError: (String) -> Unit
     ) {
+        if (!com.yogesh.jarvis.features.JarvisMasterControl.isEnabled(context)) return
         if (isListening.get()) return
         com.yogesh.jarvis.features.JarvisWakeHelper.saveRestart { start(onStatus, onWakeDetected, onError) }
 
@@ -169,6 +170,7 @@ class VoskWakeEngine(private val context: Context) {
             var recorder: AudioRecord? = null
             var recognizer: Recognizer? = null
             var wakeTriggered = false
+            val appCtx = com.yogesh.jarvis.features.JarvisCrashGuard.appContext ?: context.applicationContext
             try {
                 val model = cachedModel ?: Model(modelDir.absolutePath).also { cachedModel = it }
                 recognizer = Recognizer(model, SAMPLE_RATE.toFloat(), WAKE_GRAMMAR)
@@ -202,11 +204,15 @@ class VoskWakeEngine(private val context: Context) {
                 var recentSpeechFrames = 0
 
                 while (isListening.get() && !Thread.currentThread().isInterrupted) {
+                    if (!com.yogesh.jarvis.features.JarvisMasterControl.isEnabled(appCtx)) {
+                        isListening.set(false)
+                        break
+                    }
                     val read = recorder.read(shortBuf, 0, shortBuf.size)
                     if (read <= 0) continue
 
                     val rms = calcRms(shortBuf, read)
-                    if (rms > 260.0) recentSpeechFrames = 8 else if (recentSpeechFrames > 0) recentSpeechFrames--
+                    if (rms > 95.0) recentSpeechFrames = 12 else if (recentSpeechFrames > 0) recentSpeechFrames--
 
                     val isFinal = recognizer.acceptWaveForm(shortBuf, read)
                     val heard = if (isFinal) {
@@ -225,8 +231,8 @@ class VoskWakeEngine(private val context: Context) {
                         recentSpeechFrames > 0 && (STRONG_PHRASE.containsMatchIn(heard) || EXACT_SINGLE.matches(heard))
                     } else {
                         if (STRONG_PHRASE.containsMatchIn(heard) && recentSpeechFrames > 0) {
-                    partialStreak = if (com.yogesh.jarvis.features.JarvisWakeGuard.isMediaPlaying(com.yogesh.jarvis.features.JarvisCrashGuard.appContext)) 0 else partialStreak + 1
-                            partialStreak >= 7
+                            partialStreak = if (com.yogesh.jarvis.features.JarvisWakeGuard.isMediaPlaying(appCtx)) 0 else partialStreak + 1
+                            partialStreak >= 2
                         } else {
                             partialStreak = 0
                             false
@@ -235,7 +241,7 @@ class VoskWakeEngine(private val context: Context) {
 
                     if (matched) {
                         val now = System.currentTimeMillis()
-                        if (now - lastTriggerTime > 2800L) {
+                        if (now - lastTriggerTime > 2400L) {
                             lastTriggerTime = now
                             wakeTriggered = true
                             isListening.set(false)
@@ -257,16 +263,18 @@ class VoskWakeEngine(private val context: Context) {
                 try { recognizer?.close() } catch (_: Exception) {}
             }
 
-                if (!wakeTriggered) { com.yogesh.jarvis.features.JarvisWakeGuard.scheduleWatchdog(com.yogesh.jarvis.features.JarvisCrashGuard.appContext!!, { isListening.get() }, 5000L) }
-                if (wakeTriggered) {
-                    val _appCtx = com.yogesh.jarvis.features.JarvisCrashGuard.appContext
-                    if (com.yogesh.jarvis.features.JarvisWakeGuard.shouldAllowWake(_appCtx!!, true)) {
-                        com.yogesh.jarvis.features.JarvisWakeHelper.onWakeTriggered(_appCtx!!) { isListening.get() }
-                        com.yogesh.jarvis.features.JarvisWakeGuard.scheduleWatchdog(_appCtx!!, { isListening.get() }, 14000L)
-                    } else {
-                        com.yogesh.jarvis.features.JarvisWakeGuard.scheduleWatchdog(_appCtx!!, { isListening.get() }, 2500L)
-                    }
-                mainHandler.post { onWakeDetected() }
+            if (!com.yogesh.jarvis.features.JarvisMasterControl.isEnabled(appCtx)) return@Thread
+
+            if (!wakeTriggered) {
+                com.yogesh.jarvis.features.JarvisWakeGuard.scheduleWatchdog(appCtx, { isListening.get() }, 5000L)
+            } else {
+                if (com.yogesh.jarvis.features.JarvisWakeGuard.shouldAllowWake(appCtx, true)) {
+                    com.yogesh.jarvis.features.JarvisWakeHelper.onWakeTriggered(appCtx) { isListening.get() }
+                    com.yogesh.jarvis.features.JarvisWakeGuard.scheduleWatchdog(appCtx, { isListening.get() }, 14000L)
+                    mainHandler.post { onWakeDetected() }
+                } else {
+                    com.yogesh.jarvis.features.JarvisWakeGuard.scheduleWatchdog(appCtx, { isListening.get() }, 2500L)
+                }
             }
         }
         listenThread = thread
