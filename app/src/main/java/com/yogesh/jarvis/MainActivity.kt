@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        try { com.yogesh.jarvis.features.JarvisShizukuHelper.requestPermissionIfNeeded() } catch (_: Throwable) {}
         com.yogesh.jarvis.features.JarvisCrashGuard.install(this)
         try { com.yogesh.jarvis.features.JarvisCallAssistant.ensureCallPermissions(this) } catch (_: Throwable) {}
         checkIncomingIntent(intent)

@@ -479,6 +479,7 @@ object JarvisUniversalAgent {
     }
 
     private fun tapPoint(svc: AccessibilityService, x: Float, y: Float) {
+        if (JarvisShizukuHelper.tap(x.toInt(), y.toInt())) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
         try {
             val path = Path().apply { moveTo(x, y) }
@@ -488,6 +489,7 @@ object JarvisUniversalAgent {
     }
 
     private fun swipeVertical(svc: AccessibilityService, down: Boolean) {
+        if (if (down) JarvisShizukuHelper.scrollDown() else JarvisShizukuHelper.scrollUp()) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
         try {
             val dm = svc.resources.displayMetrics
