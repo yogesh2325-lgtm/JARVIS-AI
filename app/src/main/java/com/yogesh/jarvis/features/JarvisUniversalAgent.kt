@@ -177,6 +177,23 @@ object JarvisUniversalAgent {
                     }
                     Thread.sleep(1650)
                 }
+                "LONG_PRESS", "LONG_CLICK" -> {
+                    val item = items.firstOrNull { it.index == idx }
+                    if (item != null) {
+                        longPressNodeOrBounds(svc, item.node, item.cx.toFloat(), item.cy.toFloat())
+                        history.add("Step $step: LONG_PRESS [$idx] '${item.label.take(30)}' ($thought)")
+                    } else {
+                        val rx = decision.optInt("x", -1)
+                        val ry = decision.optInt("y", -1)
+                        if (rx > 0 && ry > 0) {
+                            longPressPoint(svc, rx.toFloat(), ry.toFloat())
+                            history.add("Step $step: LONG_PRESS ($rx,$ry)")
+                        } else {
+                            history.add("Step $step: LONG_PRESS invalid index $idx")
+                        }
+                    }
+                    Thread.sleep(1400)
+                }
                 "TYPE" -> {
                     val item = items.firstOrNull { it.index == idx }
                     val ok = performSmartType(context, svc, item, textArg, submitArg)
@@ -199,7 +216,7 @@ object JarvisUniversalAgent {
                     Thread.sleep(1250)
                 }
                 "BACK" -> {
-                    try { svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) } catch (_: Throwable) {}
+                    if (!JarvisShizukuHelper.back()) { try { svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) } catch (_: Throwable) {} }
                     history.add("Step $step: BACK")
                     Thread.sleep(1100)
                 }
@@ -476,6 +493,31 @@ object JarvisUniversalAgent {
             }
         } catch (_: Throwable) {}
         if (cx > 0f && cy > 0f) tapPoint(svc, cx, cy)
+    }
+
+    private fun longPressNodeOrBounds(svc: AccessibilityService, node: AccessibilityNodeInfo, cx: Float, cy: Float) {
+        if (cx > 0f && cy > 0f && JarvisShizukuHelper.longPress(cx.toInt(), cy.toInt(), 1100)) return
+        try {
+            var cur: AccessibilityNodeInfo? = node
+            var depth = 0
+            while (cur != null && depth < 6) {
+                if (cur.isLongClickable && cur.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) return
+                cur = cur.parent
+                depth++
+            }
+        } catch (_: Throwable) {}
+        if (cx > 0f && cy > 0f) {
+            longPressPoint(svc, cx, cy)
+        }
+    }
+
+    private fun longPressPoint(svc: AccessibilityService, x: Float, y: Float) {
+        if (JarvisShizukuHelper.longPress(x.toInt(), y.toInt(), 1100)) return
+        try {
+            val path = android.graphics.Path().apply { moveTo(x, y) }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, 1100L)
+            svc.dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+        } catch (_: Throwable) {}
     }
 
     private fun tapPoint(svc: AccessibilityService, x: Float, y: Float) {
