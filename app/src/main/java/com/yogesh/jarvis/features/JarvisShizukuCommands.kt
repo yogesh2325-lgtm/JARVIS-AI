@@ -29,6 +29,9 @@ object JarvisShizukuCommands {
         val q = rawQuery.lowercase(Locale.ROOT).trim()
         if (q.isEmpty()) return false
 
+        // 0. Smart Music & Lyrics Player (Spotify + YouTube)
+        if (JarvisMusicPlayer.tryHandle(context, rawQuery, onReply)) return true
+
         // 1. Vision-Tap (dekh kar kisi bhi button/icon par tap)
         if (hasAny(q, "vision tap", "vision se", "dekh kar", "dekhkar") &&
             hasAny(q, "tap", "click", "dabao", "daba", "press")
