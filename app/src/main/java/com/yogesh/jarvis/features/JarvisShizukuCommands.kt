@@ -29,6 +29,9 @@ object JarvisShizukuCommands {
         val q = rawQuery.lowercase(Locale.ROOT).trim()
         if (q.isEmpty()) return false
 
+        // Shizuku Ultra Complete Suite (v10.0)
+        if (JarvisShizukuUltra.tryHandle(context, rawQuery, onReply)) return true
+
         if (JarvisReelController.tryHandle(context, rawQuery, onReply)) return true
         if (JarvisShizukuPro.tryHandle(context, rawQuery, onReply)) return true
 
