@@ -257,14 +257,14 @@ class VoskWakeEngine(private val context: Context) {
                 try { recognizer?.close() } catch (_: Exception) {}
             }
 
-                if (!wakeTriggered) { com.yogesh.jarvis.features.JarvisWakeGuard.scheduleWatchdog(com.yogesh.jarvis.features.JarvisCrashGuard.appContext, { isListening.get() }, 5000L) }
+                if (!wakeTriggered) { com.yogesh.jarvis.features.JarvisWakeGuard.scheduleWatchdog(com.yogesh.jarvis.features.JarvisCrashGuard.appContext!!, { isListening.get() }, 5000L) }
                 if (wakeTriggered) {
                     val _appCtx = com.yogesh.jarvis.features.JarvisCrashGuard.appContext
-                    if (com.yogesh.jarvis.features.JarvisWakeGuard.shouldAllowWake(_appCtx, true)) {
-                        com.yogesh.jarvis.features.JarvisWakeHelper.onWakeTriggered(_appCtx) { isListening.get() }
-                        com.yogesh.jarvis.features.JarvisWakeGuard.scheduleWatchdog(_appCtx, { isListening.get() }, 14000L)
+                    if (com.yogesh.jarvis.features.JarvisWakeGuard.shouldAllowWake(_appCtx!!, true)) {
+                        com.yogesh.jarvis.features.JarvisWakeHelper.onWakeTriggered(_appCtx!!) { isListening.get() }
+                        com.yogesh.jarvis.features.JarvisWakeGuard.scheduleWatchdog(_appCtx!!, { isListening.get() }, 14000L)
                     } else {
-                        com.yogesh.jarvis.features.JarvisWakeGuard.scheduleWatchdog(_appCtx, { isListening.get() }, 2500L)
+                        com.yogesh.jarvis.features.JarvisWakeGuard.scheduleWatchdog(_appCtx!!, { isListening.get() }, 2500L)
                     }
                 mainHandler.post { onWakeDetected() }
             }
