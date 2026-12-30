@@ -29,6 +29,9 @@ object JarvisShizukuCommands {
         val q = rawQuery.lowercase(Locale.ROOT).trim()
         if (q.isEmpty()) return false
 
+        // Final Auto-Triggers + APK Backup + Smart Hotspot Suite (v11.0)
+        if (JarvisAutoSuite.tryHandle(context, rawQuery, onReply)) return true
+
         // Shizuku Ultra Complete Suite (v10.0)
         if (JarvisShizukuUltra.tryHandle(context, rawQuery, onReply)) return true
 

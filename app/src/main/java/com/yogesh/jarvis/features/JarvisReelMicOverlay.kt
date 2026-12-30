@@ -36,6 +36,7 @@ fun JarvisReelOverlayHost(content: @Composable () -> Unit) {
     var autoOn by remember { mutableStateOf(JarvisReelController.autoScrollEnabled) }
 
     DisposableEffect(Unit) {
+        JarvisAutoSuite.ensureWatcherStarted(ctx)
         val reelListener: () -> Unit = {
             micOn = JarvisReelController.liveMicEnabled
             autoOn = JarvisReelController.autoScrollEnabled
