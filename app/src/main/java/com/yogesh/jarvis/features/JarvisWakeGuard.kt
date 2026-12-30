@@ -17,7 +17,8 @@ object JarvisWakeGuard {
         savedRestart = block
     }
 
-    fun isInCall(context: Context): Boolean {
+    fun isInCall(context: Context?): Boolean {
+        if (context == null) return false
         return try {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
             am.mode == AudioManager.MODE_IN_CALL ||
@@ -28,7 +29,8 @@ object JarvisWakeGuard {
         }
     }
 
-    fun isMediaPlaying(context: Context): Boolean {
+    fun isMediaPlaying(context: Context?): Boolean {
+        if (context == null) return false
         return try {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
             am.isMusicActive
@@ -37,7 +39,8 @@ object JarvisWakeGuard {
         }
     }
 
-    fun shouldAllowWake(context: Context, isFinalResult: Boolean = true): Boolean {
+    fun shouldAllowWake(context: Context?, isFinalResult: Boolean = true): Boolean {
+        if (context == null) return false
         if (isInCall(context)) return false
         val now = System.currentTimeMillis()
         if (now - lastAllowedWakeMs < WAKE_COOLDOWN_MS) return false

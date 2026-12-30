@@ -225,7 +225,7 @@ class VoskWakeEngine(private val context: Context) {
                         recentSpeechFrames > 0 && (STRONG_PHRASE.containsMatchIn(heard) || EXACT_SINGLE.matches(heard))
                     } else {
                         if (STRONG_PHRASE.containsMatchIn(heard) && recentSpeechFrames > 0) {
-                    partialStreak = if (com.yogesh.jarvis.features.JarvisWakeGuard.isMediaPlaying(com.yogesh.jarvis.features.JarvisCrashGuard.appContext)) 0 else partialStreak + 1
+                    partialStreak = if (com.yogesh.jarvis.features.com.yogesh.jarvis.features.JarvisCrashGuard.appContext?.let { JarvisWakeGuard.isMediaPlaying(it) } ?: false) 0 else partialStreak + 1
                             partialStreak >= 7
                         } else {
                             partialStreak = 0
@@ -259,12 +259,12 @@ class VoskWakeEngine(private val context: Context) {
 
                 if (!wakeTriggered) { com.yogesh.jarvis.features.JarvisWakeGuard.scheduleWatchdog(com.yogesh.jarvis.features.JarvisCrashGuard.appContext, { isListening.get() }, 5000L) }
                 if (wakeTriggered) {
-                    val _appCtx = com.yogesh.jarvis.features.JarvisCrashGuard.appContext
-                    if (com.yogesh.jarvis.features.JarvisWakeGuard.shouldAllowWake(_appCtx, true)) {
-                        com.yogesh.jarvis.features.JarvisWakeHelper.onWakeTriggered(_appCtx) { isListening.get() }
-                        com.yogesh.jarvis.features.JarvisWakeGuard.scheduleWatchdog(_appCtx, { isListening.get() }, 14000L)
+                    val _appCtx = com.yogesh.jarvis.features.JarvisCrashGuard.appContext ?: return@run
+                    if (com.yogesh.jarvis.features.(_appCtx?.let { JarvisWakeGuard.shouldAllowWake(it, true) } ?: false) {
+                        com.yogesh.jarvis.features._appCtx?.let { JarvisWakeHelper.onWakeTriggered(it) } { isListening.get() }
+                        com.yogesh.jarvis.features._appCtx?.let { JarvisWakeGuard.scheduleWatchdog(it, { isListening.get() }, 14000L)
                     } else {
-                        com.yogesh.jarvis.features.JarvisWakeGuard.scheduleWatchdog(_appCtx, { isListening.get() }, 2500L)
+                        com.yogesh.jarvis.features._appCtx?.let { JarvisWakeGuard.scheduleWatchdog(it, { isListening.get() }, 2500L)
                     }
                 mainHandler.post { onWakeDetected() }
             }

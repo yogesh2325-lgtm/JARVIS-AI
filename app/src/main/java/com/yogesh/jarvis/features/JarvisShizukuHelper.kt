@@ -27,9 +27,16 @@ object JarvisShizukuHelper {
     fun exec(cmd: String): String? {
         if (!hasPermission()) return null
         return try {
-            val p = Shizuku.newProcess(arrayOf("sh", "-c", cmd), null, null)
-            val out = BufferedReader(InputStreamReader(p.inputStream)).readText()
-            p.waitFor()
+            val method = Shizuku::class.java.getDeclaredMethod(
+                "newProcess",
+                Array<String>::class.java,
+                Array<String>::class.java,
+                String::class.java
+            )
+            method.isAccessible = true
+            val process = method.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
+            val out = BufferedReader(InputStreamReader(process.inputStream)).readText()
+            process.waitFor()
             out.trim()
         } catch (_: Throwable) {
             null
