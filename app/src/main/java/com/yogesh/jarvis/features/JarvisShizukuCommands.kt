@@ -334,6 +334,7 @@ object JarvisShizukuCommands {
             }
         }
 
+        if (JarvisMegaBrain.tryHandleAiMultiTool(context, rawQuery, onReply)) return true
         return false
     }
 
@@ -365,8 +366,7 @@ object JarvisShizukuCommands {
     }
 
     private fun stepMediaVolume(context: Context?, dir: Int): Boolean {
-        if (context == null) if (JarvisMegaBrain.tryHandleAiMultiTool(context, rawQuery, onReply)) return true
-        return false
+        if (context == null) return false
         return try {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val flag = if (dir > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
