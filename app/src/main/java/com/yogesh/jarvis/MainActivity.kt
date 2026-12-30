@@ -732,7 +732,7 @@ fun JarvisMainScreen(
         com.yogesh.jarvis.features.JarvisVoiceCloneManager.playStartupGreetingIfEnabled(context)
     }
     LaunchedEffect(messages.size, bestFriendIdleOn) {
-        if (!bestFriendIdleOn) return@LaunchedEffect
+        if (!bestFriendIdleOn || !com.yogesh.jarvis.features.JarvisMasterControl.isEnabled(context)) return@LaunchedEffect
         kotlinx.coroutines.delay(28_000L)
         val nowMs = System.currentTimeMillis()
         if (bestFriendIdleOn && proactiveNudgeCount < 2 && (nowMs - lastProactiveAt > 55_000L) &&

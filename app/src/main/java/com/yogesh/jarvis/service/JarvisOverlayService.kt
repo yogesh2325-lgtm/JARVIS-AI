@@ -129,6 +129,10 @@ class JarvisOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!com.yogesh.jarvis.features.JarvisMasterControl.isEnabled(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_SET_WAKE -> setWakeModeEnabled(intent.getBooleanExtra("ENABLE", false))
             ACTION_OPEN_MIC -> { vibrateQuick(); JarvisSoundFx.playWakeChirp(this); launchTransparentMiniMic() }
@@ -249,7 +253,7 @@ class JarvisOverlayService : Service() {
     }
 
     private fun startOfflineWakeListener() {
-        if (isDestroyed || !isWakeMode || isTakingCommand || isAgentRunning) return
+        if (isDestroyed || !isWakeMode || isTakingCommand || isAgentRunning || !com.yogesh.jarvis.features.JarvisMasterControl.isEnabled(this) || com.yogesh.jarvis.features.JarvisReelController.liveMicEnabled) return
         voskWakeEngine.start(
             onStatus = { status ->
                 wakeStatus = status
@@ -266,7 +270,21 @@ class JarvisOverlayService : Service() {
             onError = { err ->
                 wakeStatus = err
                 Toast.makeText(applicationContext, err, Toast.LENGTH_LONG).show()
-                isWakeMode = false
+                if (com.yogesh.jarvis.features.JarvisReelController.liveMicEnabled) {
+                        com.yogesh.jarvis.features.JarvisMasterControl.runWhenReelMicFree(this@JarvisOverlayService) {
+                            if (!isDestroyed && isWakeMode && !isTakingCommand && !isAgentRunning) startOfflineWakeListener()
+                        }
+                    } else if (com.yogesh.jarvis.features.JarvisMasterControl.shouldRetryWake(this@JarvisOverlayService, err.toString())) {
+                        mainHandler.post { wakeStatus = "Reconnecting..." }
+                        mainHandler.postDelayed({
+                            if (!isDestroyed && isWakeMode && !isTakingCommand && !isAgentRunning &&
+                                !com.yogesh.jarvis.features.JarvisReelController.liveMicEnabled &&
+                                com.yogesh.jarvis.features.JarvisMasterControl.isEnabled(this@JarvisOverlayService)
+                            ) startOfflineWakeListener()
+                        }, 2500L)
+                    } else {
+                        isWakeMode = false
+                    }
                 updateBubbleVisual("IDLE")
             }
         )

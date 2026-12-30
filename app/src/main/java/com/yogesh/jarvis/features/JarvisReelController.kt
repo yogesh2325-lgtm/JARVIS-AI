@@ -311,6 +311,7 @@ object JarvisReelController {
     }
 
     fun startLiveMic(context: Context) {
+        if (!JarvisMasterControl.isEnabled(context)) return
         appContext = context.applicationContext
         if (liveMicEnabled) return
         liveMicEnabled = true

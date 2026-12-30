@@ -34,7 +34,7 @@ class VoskWakeEngine(private val context: Context) {
         private const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip"
         private const val MODEL_ROOT_DIR = "vosk_en_in_model"
         private const val SAMPLE_RATE = 16000
-        private const val WAKE_GRAMMAR = """["hey jarvis", "ok jarvis", "hi jarvis", "hello jarvis", "jarvis", "hello", "haan", "kya", "nahi", "theek", "acha", "bhai", "arey", "chalo", "sun", "[unk]"]"""
+        private const val WAKE_GRAMMAR = """["hey jarvis", "hi jarvis", "he jarvis", "a jarvis", "hey jarvish", "hey jarves", "ok jarvis", "okay jarvis", "ok jarvis", "hi jarvis", "hello jarvis", "jarvis", "hello", "haan", "kya", "nahi", "theek", "acha", "bhai", "arey", "chalo", "sun", "[unk]"]"""
         private val STRONG_PHRASE = Regex("""\b(hey|ok|hi|hello)\s+jarvis\b""")
         private val EXACT_SINGLE = Regex("""^\s*jarvis\s*$""")
     }

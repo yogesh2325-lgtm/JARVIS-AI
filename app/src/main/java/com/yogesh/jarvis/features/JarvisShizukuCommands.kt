@@ -33,6 +33,7 @@ object JarvisShizukuCommands {
         if (JarvisShizukuPro.tryHandle(context, rawQuery, onReply)) return true
 
         if (JarvisPowerSuite.tryHandle(context, rawQuery, onReply)) return true
+        if (JarvisMegaBrain.tryHandleFast(context, rawQuery, onReply)) return true
 
         // 0. Smart Music & Lyrics Player (Spotify + YouTube)
         if (JarvisMusicPlayer.tryHandle(context, rawQuery, onReply)) return true
@@ -361,7 +362,8 @@ object JarvisShizukuCommands {
     }
 
     private fun stepMediaVolume(context: Context?, dir: Int): Boolean {
-        if (context == null) return false
+        if (context == null) if (JarvisMegaBrain.tryHandleAiMultiTool(context, rawQuery, onReply)) return true
+        return false
         return try {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val flag = if (dir > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER

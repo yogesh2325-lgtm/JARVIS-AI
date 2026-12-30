@@ -73,6 +73,7 @@ class JarvisHandsService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (!com.yogesh.jarvis.features.JarvisMasterControl.isEnabled(this)) return
         com.yogesh.jarvis.features.JarvisReelController.onAccessibilityEvent(this, event)
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString() ?: ""
@@ -212,7 +213,14 @@ class JarvisHandsService : AccessibilityService() {
     }
 
     override fun onKeyEvent(event: android.view.KeyEvent?): Boolean {
-        if (com.yogesh.jarvis.features.JarvisVolTriggerHelper.handleKeyEvent(this, event)) return true
+        if (!com.yogesh.jarvis.features.JarvisMasterControl.isEnabled(this)) {
+            return super.onKeyEvent(event)
+        }
+        val handled = com.yogesh.jarvis.features.JarvisMasterControl.handleVolumeKeyZeroDrop(this, event) { ev ->
+            if (com.yogesh.jarvis.features.JarvisVolTriggerHelper.handleKeyEvent(this, ev)) return@handleVolumeKeyZeroDrop true
+            false
+        }
+        if (handled) return true
         return super.onKeyEvent(event)
     }
 
