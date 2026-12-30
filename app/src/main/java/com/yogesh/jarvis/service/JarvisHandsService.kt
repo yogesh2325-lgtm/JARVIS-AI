@@ -73,6 +73,7 @@ class JarvisHandsService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        com.yogesh.jarvis.features.JarvisReelController.onAccessibilityEvent(this, event)
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString() ?: ""
             if (!isIgnorableOverlayPkg(pkg)) {

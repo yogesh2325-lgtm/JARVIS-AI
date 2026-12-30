@@ -205,7 +205,7 @@ object JarvisVoiceCloneManager {
 
     fun speakWithClonedVoice(context: Context, text: String, onFallback: () -> Unit) {
         val key = getElevenApiKey(context)
-        val voiceId = getElevenVoiceId(context)
+        val voiceId = getElevenVoiceId(context).let { if (it.isBlank() || it == "Kdkz0RPvRYjuZ1OqDPeY") "EXAVITQu4vr4xnSDxMaL" else it }
         if (key.isBlank() || voiceId.isBlank()) {
             onFallback()
             return

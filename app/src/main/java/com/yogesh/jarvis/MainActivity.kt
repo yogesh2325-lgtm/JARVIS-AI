@@ -87,12 +87,15 @@ class MainActivity : ComponentActivity() {
         try { com.yogesh.jarvis.features.JarvisCallAssistant.ensureCallPermissions(this) } catch (_: Throwable) {}
         checkIncomingIntent(intent)
         setContent {
+            com.yogesh.jarvis.features.JarvisReelOverlayHost {
             JarvisMainScreen(
                 incomingWhatsApp = bgWhatsAppTrigger.value,
                 onConsumedWhatsApp = { bgWhatsAppTrigger.value = null },
                 incomingCallTarget = bgCallTrigger.value,
                 onConsumedCall = { bgCallTrigger.value = null }
             )
+        
+            }
         }
     }
 
@@ -140,7 +143,7 @@ fun JarvisMainScreen(
     val uiHandler = remember { Handler(Looper.getMainLooper()) }
 
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
-    var preferredModel by remember { mutableStateOf(prefs.getString("gemini_model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite") }
+    var preferredModel by remember { mutableStateOf(prefs.getString("gemini_model", "gemini-2.5-flash") ?: "gemini-2.5-flash") }
     var activeTheme by remember { mutableStateOf(JarvisThemeManager.getSelectedTheme(context)) }
     var activeIconAlias by remember { mutableStateOf(JarvisThemeManager.getSelectedIconAlias(context)) }
     var customAvatar by remember { mutableStateOf(JarvisThemeManager.loadCustomAvatar(context)) }
@@ -751,7 +754,7 @@ fun JarvisMainScreen(
         while (true) {
             if (com.yogesh.jarvis.features.JarvisVolTriggerHelper.pendingAutoMic) {
                 com.yogesh.jarvis.features.JarvisVolTriggerHelper.pendingAutoMic = false
-                voiceManager?.startListening()
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ voiceManager?.startListening() }, 4800L)
             }
             kotlinx.coroutines.delay(400L)
         }
@@ -1204,7 +1207,7 @@ fun JarvisMainScreen(
                 Button(
                     onClick = {
                         apiKey = tempKey.trim()
-                        preferredModel = tempModel.trim().ifBlank { "gemini-3.5-flash-lite" }
+                        preferredModel = tempModel.trim().ifBlank { "gemini-2.5-flash" }
                         prefs.edit().putString("gemini_api_key", apiKey).putString("gemini_model", preferredModel).apply()
                         showApiDialog = false
                         reply("Gemini AI Brain activate ho gaya hai Yogesh!")

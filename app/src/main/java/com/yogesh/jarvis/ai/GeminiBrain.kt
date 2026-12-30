@@ -75,9 +75,9 @@ DYNAMIC PROFILE & BEST-FRIEND HUMAN BRAIN:
         Thread {
             val models = listOf(
                 preferredModel.trim(),
-                "gemini-3.5-flash-lite",
+                "gemini-2.5-flash",
                 "gemini-2.5-flash-lite",
-                "gemini-3.5-flash-lite"
+                "gemini-2.5-flash"
             ).filter { it.isNotBlank() }.distinct()
 
             var lastError = "API connect nahi ho paya."
@@ -116,7 +116,7 @@ DYNAMIC PROFILE & BEST-FRIEND HUMAN BRAIN:
                 mainHandler.post { onResult("Screen par ye dikha: ${screenText.take(220)}") }
                 return@Thread
             }
-            val models = listOf(preferredModel.trim(), "gemini-3.5-flash-lite", "gemini-3.5-flash-lite").filter { it.isNotBlank() }.distinct()
+            val models = listOf(preferredModel.trim(), "gemini-2.5-flash", "gemini-2.5-flash").filter { it.isNotBlank() }.distinct()
             val prompt = """
                 User ke phone ki screen par abhi ye text dikh raha hai:
                 ---
@@ -128,7 +128,7 @@ DYNAMIC PROFILE & BEST-FRIEND HUMAN BRAIN:
 
             for (model in models) {
                 try {
-                    val endpoint = if (apiKey.trim().startsWith("AQ.")) "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}" else "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}"
+                    val endpoint = if (apiKey.trim().startsWith("AQ.")) "https://aiplatform.googleapis.com/v1/publishers/google/models/$model:generateContent?key=${apiKey.trim()}" else "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}"
                     val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
@@ -174,7 +174,7 @@ DYNAMIC PROFILE & BEST-FRIEND HUMAN BRAIN:
                 mainHandler.post { onResult("Vision mode ke liye upar API KEY button mein apni Gemini key save karo.") }
                 return@Thread
             }
-            val models = listOf(preferredModel.trim(), "gemini-3.5-flash-lite", "gemini-3.5-flash-lite").filter { it.isNotBlank() }.distinct()
+            val models = listOf(preferredModel.trim(), "gemini-2.5-flash", "gemini-2.5-flash").filter { it.isNotBlank() }.distinct()
             val base64Img = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
             val userPrompt = prompt.trim().ifBlank {
                 "Is image ko dhyaan se dekho. Agar ye padhai ka sawal, math problem, ya diagram hai toh step-by-step simple Hinglish mein solve aur explain karo; warna short mein batao ismein kya dikh raha hai."
@@ -183,7 +183,7 @@ DYNAMIC PROFILE & BEST-FRIEND HUMAN BRAIN:
             var lastError = "Network error"
             for (model in models) {
                 try {
-                    val endpoint = if (apiKey.trim().startsWith("AQ.")) "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}" else "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}"
+                    val endpoint = if (apiKey.trim().startsWith("AQ.")) "https://aiplatform.googleapis.com/v1/publishers/google/models/$model:generateContent?key=${apiKey.trim()}" else "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}"
                     val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
@@ -251,7 +251,7 @@ DYNAMIC PROFILE & BEST-FRIEND HUMAN BRAIN:
         history: List<Pair<String, String>>,
         memories: List<String>
     ): BrainResponse? {
-        val endpoint = if (apiKey.trim().startsWith("AQ.")) "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}" else "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}"
+        val endpoint = if (apiKey.trim().startsWith("AQ.")) "https://aiplatform.googleapis.com/v1/publishers/google/models/$model:generateContent?key=${apiKey.trim()}" else "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}"
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")

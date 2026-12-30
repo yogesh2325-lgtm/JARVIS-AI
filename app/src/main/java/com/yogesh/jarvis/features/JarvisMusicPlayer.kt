@@ -76,7 +76,7 @@ object JarvisMusicPlayer {
             "(?i)\\b(hey\\s+jarvis|jarvis)\\b",
             "(?i)\\b(spotify|spotifi|spotyfy|youtube|you\\s+tube|yt)\\b",
             "(?i)\\b(play\\s+karo|play\\s+kar\\s+do|play\\s+kar|play|chalao|chala\\s+do|chala\\s+de|chala|bajao|baja\\s+do|sunao|suna\\s+do|lagao|laga\\s+do)\\b",
-            "(?i)\\b(par|pe|mein|me|on|in|wala|wali|wale|vo|wo|woh|ek|please|plz|bhai)\\b",
+            "(?i)\\b(open|kholo|khol|search|dhundho|find|and|aur|kar|karo|karke|start|par|pe|mein|me|on|in|wala|wali|wale|vo|wo|woh|ek|please|plz|bhai)\\b",
             "(?i)\\b(gaana|gana|song|music|video)\\b"
         )
         for (p in stripPatterns) {
@@ -347,6 +347,14 @@ object JarvisMusicPlayer {
 
         if (!launched) {
             onReply("YouTube open nahi ho paya.")
+        } else if (JarvisShizukuHelper.hasPermission()) {
+            try { Thread.sleep(3800) } catch (_: Throwable) {}
+            if (!isMusicPlaying(context)) {
+                JarvisShizukuVision.findAndTapTarget(
+                    context,
+                    "first video thumbnail or play button for ${track.title}"
+                )
+            }
         }
     }
 }
