@@ -29,7 +29,56 @@ object JarvisShizukuCommands {
         val q = rawQuery.lowercase(Locale.ROOT).trim()
         if (q.isEmpty()) return false
 
-        // 1. Flashlight / Torch (works even without Shizuku)
+        // 1. Vision-Tap (dekh kar kisi bhi button/icon par tap)
+        if (hasAny(q, "vision tap", "vision se", "dekh kar", "dekhkar") &&
+            hasAny(q, "tap", "click", "dabao", "daba", "press")
+        ) {
+            val target = rawQuery
+                .replace(Regex("(?i)(hey jarvis|jarvis|vision tap|vision se|dekh kar|dekhkar|par click karo|pe click karo|click karo|tap karo|dabao|daba do|press karo)"), "")
+                .trim()
+            if (target.isNotEmpty()) {
+                runShizuku(onReply) { JarvisShizukuVision.findAndTapTarget(context, target) }
+                return true
+            }
+        }
+
+        // 2. Gemini Vision Eye (Screen padho / dekho / sawal solve karo)
+        if (hasAny(
+                q,
+                "screen par kya", "screen pe kya", "screen mein kya", "screen dekho",
+                "screen padho", "screen read", "what is on my screen", "what's on my screen",
+                "ye sawal", "is sawal", "question solve", "ye solve karo",
+                "is photo mein", "is image mein", "photo padho", "ye padh kar batao"
+            )
+        ) {
+            runShizuku(onReply) { JarvisShizukuVision.analyzeScreen(context, rawQuery) }
+            return true
+        }
+
+        // 3. Screenshot Save to Gallery
+        if (hasAny(q, "screenshot lo", "screenshot le", "take screenshot", "capture screen", "screen shot lo")) {
+            runShizuku(onReply) {
+                val saved = JarvisShizukuHelper.saveScreenshotToGallery()
+                if (saved != null) "Screenshot save kar diya hai." else "Screenshot nahi liya ja saka."
+            }
+            return true
+        }
+
+        // 4. Stealth Fast Type (Hindi/English/Emoji via Clipboard + Shizuku Paste)
+        if (hasAny(q, "yahan type karo", "yaha type karo", "fast type", "shizuku type")) {
+            val toType = rawQuery
+                .replace(Regex("(?i)^.*?(yahan type karo|yaha type karo|fast type|shizuku type)\\s*"), "")
+                .trim()
+            if (toType.isNotEmpty()) {
+                runShizuku(onReply) {
+                    val ok = JarvisShizukuHelper.typeTextFast(context, toType, pressEnter = false)
+                    if (ok) "Type kar diya hai." else "Text box select nahi hai ya paste fail hua."
+                }
+                return true
+            }
+        }
+
+        // 5. Flashlight / Torch
         if (hasAny(q, "flashlight", "flash light", "torch", "light jala", "light bujha")) {
             val enable = if (wantsOff(q) && !wantsOn(q)) false else true
             val ok = toggleFlashlight(context, enable)
@@ -40,7 +89,7 @@ object JarvisShizukuCommands {
             return true
         }
 
-        // 2. Shizuku Status & Auto-Heal
+        // 6. Shizuku Status & Auto-Heal
         if (hasAny(q, "shizuku status", "shizuku check", "accessibility heal", "accessibility fix", "jarvis hands fix")) {
             runShizuku(onReply) {
                 JarvisShizukuHelper.ensureAccessibilityEnabled()
@@ -50,7 +99,7 @@ object JarvisShizukuCommands {
             return true
         }
 
-        // 3. Wi-Fi
+        // 7. Wi-Fi
         if (hasAny(q, "wifi", "wi-fi", "wai fai") && (wantsOn(q) || wantsOff(q))) {
             val enable = wantsOn(q) && !wantsOff(q)
             runShizuku(onReply) {
@@ -60,7 +109,7 @@ object JarvisShizukuCommands {
             return true
         }
 
-        // 4. Mobile Data
+        // 8. Mobile Data
         if (hasAny(q, "mobile data", "internet data", "net on", "net off", "net band", "net chalu", "data on", "data off", "data band", "data chalu")) {
             val enable = wantsOn(q) && !wantsOff(q)
             runShizuku(onReply) {
@@ -70,7 +119,7 @@ object JarvisShizukuCommands {
             return true
         }
 
-        // 5. Bluetooth
+        // 9. Bluetooth
         if (hasAny(q, "bluetooth", "blutooth") && (wantsOn(q) || wantsOff(q))) {
             val enable = wantsOn(q) && !wantsOff(q)
             runShizuku(onReply) {
@@ -80,7 +129,7 @@ object JarvisShizukuCommands {
             return true
         }
 
-        // 6. Dark Mode / Light Mode
+        // 10. Dark Mode / Light Mode
         if (hasAny(q, "dark mode", "night mode", "light mode")) {
             val enableDark = when {
                 q.contains("light mode") -> false
@@ -94,7 +143,7 @@ object JarvisShizukuCommands {
             return true
         }
 
-        // 7. Auto-Rotate
+        // 11. Auto-Rotate
         if (hasAny(q, "auto rotate", "autorotate", "screen rotation", "rotate on", "rotate off", "rotate band", "rotate chalu")) {
             val enable = wantsOn(q) && !wantsOff(q)
             runShizuku(onReply) {
@@ -104,7 +153,7 @@ object JarvisShizukuCommands {
             return true
         }
 
-        // 8. Do Not Disturb (DND)
+        // 12. Do Not Disturb (DND)
         if (hasAny(q, "do not disturb", "dnd")) {
             val enable = !(wantsOff(q) && !wantsOn(q))
             runShizuku(onReply) {
@@ -114,7 +163,20 @@ object JarvisShizukuCommands {
             return true
         }
 
-        // 9. Brightness
+        // 13. Screen Timeout
+        if (hasAny(q, "screen timeout", "display timeout")) {
+            val num = Regex("\\d+").find(q)?.value?.toIntOrNull()
+            if (num != null) {
+                val secs = if (hasAny(q, "minute", "min", "mint")) num * 60 else num
+                runShizuku(onReply) {
+                    JarvisShizukuHelper.setScreenTimeoutSeconds(secs)
+                    "Screen timeout set kar diya hai."
+                }
+                return true
+            }
+        }
+
+        // 14. Brightness
         if (hasAny(q, "brightness", "roshni", "screen light")) {
             val num = Regex("\\d+").find(q)?.value?.toIntOrNull()
             runShizuku(onReply) {
@@ -145,7 +207,7 @@ object JarvisShizukuCommands {
             return true
         }
 
-        // 10. Media Volume (avoid colliding with bare "chup")
+        // 15. Media Volume
         if (hasAny(q, "volume", "awaaz", "awaz", "sound") && !hasAny(q, "voice", "ladki")) {
             val num = Regex("\\d+").find(q)?.value?.toIntOrNull()
             val ok = when {
@@ -162,7 +224,7 @@ object JarvisShizukuCommands {
             }
         }
 
-        // 11. Media Play / Pause / Next / Previous
+        // 16. Media Play / Pause / Next / Previous
         if (hasAny(q, "gaana pause", "music pause", "video pause", "song pause", "gaana play", "music play", "video play", "resume music")) {
             runShizuku(onReply) {
                 JarvisShizukuHelper.mediaPlayPause()
@@ -185,7 +247,7 @@ object JarvisShizukuCommands {
             return true
         }
 
-        // 12. Notification Panel / Quick Settings
+        // 17. Notification Panel / Quick Settings
         if (hasAny(q, "notification panel", "notifications kholo", "notification kholo", "status bar")) {
             val close = wantsOff(q) || hasAny(q, "upar karo", "close")
             runShizuku(onReply) {
@@ -207,7 +269,7 @@ object JarvisShizukuCommands {
             return true
         }
 
-        // 13. Navigation & Screen Lock
+        // 18. Navigation & Screen Lock
         if (hasAny(q, "screen lock karo", "phone lock karo", "lock the screen", "lock phone", "screen band karo")) {
             runShizuku(onReply) {
                 JarvisShizukuHelper.lockScreen()
@@ -230,7 +292,7 @@ object JarvisShizukuCommands {
             return true
         }
 
-        // 14. Battery & Phone Temperature
+        // 19. Battery & Phone Temperature
         if (hasAny(q, "battery kitni", "battery status", "battery report", "phone ka temp", "phone temperature", "battery temperature", "phone kitna garam")) {
             runShizuku(onReply) {
                 JarvisShizukuHelper.getBatteryReport() ?: "Battery info nahi mil payi."
@@ -238,7 +300,7 @@ object JarvisShizukuCommands {
             return true
         }
 
-        // 15. Clean RAM / Kill Background Apps
+        // 20. Clean RAM / Kill Background Apps
         if (hasAny(q, "ram clean", "clean ram", "ram clear", "clear ram", "phone boost", "background apps band", "sab apps band")) {
             runShizuku(onReply) {
                 JarvisShizukuHelper.clearBackgroundRam()
@@ -247,7 +309,7 @@ object JarvisShizukuCommands {
             return true
         }
 
-        // 16. Force-Stop Specific App
+        // 21. Force-Stop Specific App
         if (hasAny(q, "force stop", "forcestop", "kill app", "ko band kar", "band kar do")) {
             val match = findInstalledPackage(context, q)
             if (match != null) {

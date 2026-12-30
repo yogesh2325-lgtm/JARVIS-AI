@@ -23,6 +23,13 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
+      - name: Inject Gemini Vision Key
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          mkdir -p app/src/main/res/values
+          printf '<resources><string name="jarvis_vision_key" translatable="false">%s</string></resources>\n' "$GEMINI_API_KEY" > app/src/main/res/values/jarvis_secrets.xml
+
       - name: Build APK
         env:
           JARVIS_KEYSTORE_B64: ${{ secrets.JARVIS_KEYSTORE_B64 }}

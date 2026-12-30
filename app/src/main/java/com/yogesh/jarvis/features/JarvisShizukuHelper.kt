@@ -1,13 +1,19 @@
 package com.yogesh.jarvis.features
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.os.Handler
 import android.os.Looper
 import rikka.shizuku.Shizuku
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.InputStreamReader
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 object JarvisShizukuHelper {
     private const val REQ_CODE = 7001
@@ -63,7 +69,7 @@ object JarvisShizukuHelper {
         } catch (_: Throwable) {}
     }
 
-    fun exec(cmd: String): String? {
+    private fun startProcess(cmdArgs: Array<String>): Process? {
         if (!hasPermission()) return null
         return try {
             val method = Shizuku::class.java.getDeclaredMethod(
@@ -73,10 +79,37 @@ object JarvisShizukuHelper {
                 String::class.java
             )
             method.isAccessible = true
-            val process = method.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
+            method.invoke(null, cmdArgs, null, null) as Process
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun exec(cmd: String): String? {
+        val process = startProcess(arrayOf("sh", "-c", cmd)) ?: return null
+        return try {
             val out = BufferedReader(InputStreamReader(process.inputStream)).readText()
             process.waitFor()
             out.trim()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun execBytes(cmdArgs: Array<String>): ByteArray? {
+        val process = startProcess(cmdArgs) ?: return null
+        return try {
+            val buf = ByteArrayOutputStream()
+            val tmp = ByteArray(16384)
+            val ins = process.inputStream
+            while (true) {
+                val n = ins.read(tmp)
+                if (n <= 0) break
+                buf.write(tmp, 0, n)
+            }
+            process.waitFor()
+            val bytes = buf.toByteArray()
+            if (bytes.isEmpty()) null else bytes
         } catch (_: Throwable) {
             null
         }
@@ -114,10 +147,36 @@ object JarvisShizukuHelper {
     fun back(): Boolean = keyEvent(4)
     fun home(): Boolean = keyEvent(3)
     fun recents(): Boolean = keyEvent(187)
+    fun enterKey(): Boolean = keyEvent(66)
+    fun deleteKey(): Boolean = keyEvent(67)
     fun pasteKey(): Boolean = keyEvent(279)
     fun mediaPlayPause(): Boolean = keyEvent(85)
     fun mediaNext(): Boolean = keyEvent(87)
     fun mediaPrev(): Boolean = keyEvent(88)
+
+    // Stealth Fast Typing (Works for Hindi, Hinglish & Emojis via Clipboard + keyevent 279)
+    fun typeTextFast(context: Context?, text: String, pressEnter: Boolean = false): Boolean {
+        if (!hasPermission() || context == null || text.isEmpty()) return false
+        val latch = CountDownLatch(1)
+        var copied = false
+        Handler(Looper.getMainLooper()).post {
+            try {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("jarvis_input", text))
+                copied = true
+            } catch (_: Throwable) {}
+            latch.countDown()
+        }
+        try { latch.await(1500, TimeUnit.MILLISECONDS) } catch (_: Throwable) {}
+        if (!copied) return false
+        try { Thread.sleep(150) } catch (_: Throwable) {}
+        val pasted = pasteKey()
+        if (pasted && pressEnter) {
+            try { Thread.sleep(200) } catch (_: Throwable) {}
+            enterKey()
+        }
+        return pasted
+    }
 
     // System Toggles
     fun setWifi(enable: Boolean): Boolean =
@@ -149,16 +208,29 @@ object JarvisShizukuHelper {
         return exec("settings put system screen_brightness_mode 0 && settings put system screen_brightness $raw") != null
     }
 
+    fun setScreenTimeoutSeconds(seconds: Int): Boolean {
+        val ms = seconds.coerceIn(15, 1800) * 1000
+        return exec("settings put system screen_off_timeout $ms") != null
+    }
+
     // Status Bar
     fun expandNotifications(): Boolean = exec("cmd statusbar expand-notifications") != null
     fun expandQuickSettings(): Boolean = exec("cmd statusbar expand-settings") != null
     fun collapseStatusBar(): Boolean = exec("cmd statusbar collapse") != null
 
-    // Apps, RAM & Vision Prep
+    // Apps, RAM & Screenshot
     fun forceStopApp(pkg: String): Boolean = exec("am force-stop $pkg") != null
     fun launchApp(pkg: String): Boolean = exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1") != null
     fun clearBackgroundRam(): Boolean = exec("am kill-all") != null
-    fun takeScreenshot(path: String): Boolean = exec("screencap -p \"$path\"") != null
+
+    fun captureScreenPngBytes(): ByteArray? = execBytes(arrayOf("screencap", "-p"))
+
+    fun saveScreenshotToGallery(): String? {
+        val dir = "/sdcard/Pictures/Screenshots"
+        val file = "$dir/JARVIS_${System.currentTimeMillis()}.png"
+        val ok = exec("mkdir -p \"$dir\" && screencap -p \"$file\"") != null
+        return if (ok) file else null
+    }
 
     fun getBatteryReport(): String? {
         val raw = exec("dumpsys battery") ?: return null

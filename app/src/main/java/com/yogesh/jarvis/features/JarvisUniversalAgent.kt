@@ -201,7 +201,7 @@ object JarvisUniversalAgent {
                     Thread.sleep(2050)
                 }
                 "ENTER" -> {
-                    submitActiveInput(svc)
+                    if (!JarvisShizukuHelper.enterKey()) submitActiveInput(svc)
                     history.add("Step $step: ENTER")
                     Thread.sleep(1700)
                 }
