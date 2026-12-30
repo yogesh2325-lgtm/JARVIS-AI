@@ -259,7 +259,7 @@ class VoskWakeEngine(private val context: Context) {
 
                 if (!wakeTriggered) { com.yogesh.jarvis.features.JarvisWakeGuard.scheduleWatchdog(com.yogesh.jarvis.features.JarvisCrashGuard.appContext, { isListening.get() }, 5000L) }
                 if (wakeTriggered) {
-                    val _appCtx = com.yogesh.jarvis.features.JarvisCrashGuard.appContext ?: return@run
+                    val _appCtx = com.yogesh.jarvis.features.JarvisCrashGuard.appContext ?: return@run ?: return@run
                     if (com.yogesh.jarvis.features.(_appCtx?.let { JarvisWakeGuard.shouldAllowWake(it, true) } ?: false) {
                         com.yogesh.jarvis.features._appCtx?.let { JarvisWakeHelper.onWakeTriggered(it) } { isListening.get() }
                         com.yogesh.jarvis.features._appCtx?.let { JarvisWakeGuard.scheduleWatchdog(it, { isListening.get() }, 14000L)
