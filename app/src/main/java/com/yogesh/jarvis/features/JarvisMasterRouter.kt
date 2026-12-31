@@ -14,54 +14,59 @@ object JarvisMasterRouter {
             val raw = spokenText.trim()
             if (raw.isEmpty()) return false
             val q = raw.lowercase(Locale.ROOT)
+            val trackedReply: (String) -> Unit = { msg ->
+                JarvisConversationMemory.recordTurn(raw, msg)
+                onReply(msg)
+            }
 
             // 1. Instant Zero-Latency Local Controls (Stop Agent / Missed Call Reply / Diagnostics)
-            if (JarvisUniversalAgent.handleStopIfRunning(q, onReply)) return true
-            if (JarvisDeviceStatsHelper.tryHandle(context, raw, onReply)) return true
-            if (JarvisCameraHelper.tryHandleOffline(context, raw, onReply)) return true
-            if (JarvisWhatsAppLocalActions.tryHandle(context, raw, onReply)) return true
-            if (JarvisShizukuCommands.tryHandle(context, q, onReply)) return true
+            if (JarvisUniversalAgent.handleStopIfRunning(q, trackedReply)) return true
+            if (JarvisNextLevelSuite.tryHandleFast(context, raw, trackedReply)) return true
+            if (JarvisDeviceStatsHelper.tryHandle(context, raw, trackedReply)) return true
+            if (JarvisCameraHelper.tryHandleOffline(context, raw, trackedReply)) return true
+            if (JarvisWhatsAppLocalActions.tryHandle(context, raw, trackedReply)) return true
+            if (JarvisShizukuCommands.tryHandle(context, q, trackedReply)) return true
 
             if (JarvisCallAssistant.hasActiveFollowup(context)) {
                 val (cName, cNum) = JarvisCallAssistant.getActiveFollowup(context)
                 if (hasAny(q, "haan", "ha ", "han", "yes", "call karo", "kar do", "kardo", "laga do", "wapas call", "हाँ", "कॉल करो")) {
                     JarvisCallAssistant.clearActiveFollowup(context)
                     val ok = JarvisCallAssistant.placeSim1Call(context, cNum)
-                    onReply(if (ok) "Theek hai Yogesh, SIM 1 se $cName ko direct call laga raha hoon!" else "Phone permission allow karo taaki direct call lage.")
+                    trackedReply(if (ok) "Theek hai Yogesh, SIM 1 se $cName ko direct call laga raha hoon!" else "Phone permission allow karo taaki direct call lage.")
                     return true
                 }
                 if (hasAny(q, "rehne do", "rahne do", "nahi", "nhi", "mat karo", "no", "cancel", "chhodo", "रहने दो", "नहीं")) {
                     JarvisCallAssistant.clearActiveFollowup(context)
-                    onReply("Theek hai Yogesh, $cName ko call nahi kar raha hoon.")
+                    trackedReply("Theek hai Yogesh, $cName ko call nahi kar raha hoon.")
                     return true
                 }
                 if (hasAny(q, "busy", "kaam kar", "message bhej", "baat karo")) {
-                    onReply(JarvisCallAssistant.sendBusyIntroToActive(context))
+                    trackedReply(JarvisCallAssistant.sendBusyIntroToActive(context))
                     return true
                 }
             }
 
             if (q.contains("crash report") || q.contains("last crash")) {
                 val log = JarvisCrashGuard.getLastCrash(context)
-                onReply(if (log.isBlank()) "Koi naya crash record nahi hua hai Yogesh!" else "Last crash log:\n$log")
+                trackedReply(if (log.isBlank()) "Koi naya crash record nahi hua hai Yogesh!" else "Last crash log:\n$log")
                 return true
             }
             if (hasAny(q, "call summary", "missed call", "kiska call aaya", "kisne call kiya", "summary dikhao")) {
-                onReply(JarvisCallAssistant.getSummariesFormatted(context))
+                trackedReply(JarvisCallAssistant.getSummariesFormatted(context))
                 return true
             }
             if (hasAny(q, "background permission", "battery optimization", "permission fix")) {
-                onReply(JarvisCallAssistant.requestIgnoreBatteryOptimizations(context))
+                trackedReply(JarvisCallAssistant.requestIgnoreBatteryOptimizations(context))
                 return true
             }
 
             // 2. EVERYTHING ELSE -> TRUE AI BRAIN ORCHESTRATOR (Analyzes intent + multi-step actions!)
-            JarvisBrainExecutor.handleWithBrain(context, raw, onReply) {
-                tryOfflineFallback(context, raw, q, onReply)
+            JarvisBrainExecutor.handleWithBrain(context, raw, trackedReply) {
+                tryOfflineFallback(context, raw, q, trackedReply)
             }
             true
         } catch (e: Throwable) {
-            onReply("Command chalate waqt error aaya (${e.javaClass.simpleName}). Dobara bolo Yogesh!")
+            trackedReply("Command chalate waqt error aaya (${e.javaClass.simpleName}). Dobara bolo Yogesh!")
             true
         }
     }

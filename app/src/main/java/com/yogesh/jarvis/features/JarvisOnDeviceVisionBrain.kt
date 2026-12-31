@@ -69,7 +69,8 @@ object JarvisOnDeviceVisionBrain {
         systemPrompt: String,
         userPrompt: String,
         screenshotBase64: String? = null,
-        expectJson: Boolean = true
+        expectJson: Boolean = true,
+        enableGoogleSearch: Boolean = false
     ): ApiResult {
         val apiKey = resolveApiKey(context)
         if (apiKey.isEmpty()) {
@@ -92,63 +93,83 @@ object JarvisOnDeviceVisionBrain {
             }
         }
 
-        val payload = JSONObject().apply {
-            put("systemInstruction", JSONObject().apply {
-                put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
-            })
-            put("contents", JSONArray().put(JSONObject().apply {
-                put("role", "user")
-                put("parts", userParts)
-            }))
-            put("generationConfig", JSONObject().apply {
-                put("temperature", if (expectJson) 0.15 else 0.5)
-                if (expectJson) put("responseMimeType", "application/json")
-            })
-        }.toString()
-
-        val models = listOf("gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-flash-lite-latest")
-        var lastCode = -1
-
-        for (model in models) {
-            for (endpoint in buildEndpoints(apiKey, model)) {
-                var conn: HttpURLConnection? = null
-                try {
-                    conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        connectTimeout = 14000
-                        readTimeout = 26000
-                        doOutput = true
-                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                        setRequestProperty("x-goog-api-key", apiKey)
-                    }
-                    conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-                    val code = conn.responseCode
-                    lastCode = code
-                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                    val body = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() } ?: ""
-
-                    if (code in 200..299 && body.isNotBlank()) {
-                        val txt = JSONObject(body)
-                            .optJSONArray("candidates")
-                            ?.optJSONObject(0)
-                            ?.optJSONObject("content")
-                            ?.optJSONArray("parts")
-                            ?.optJSONObject(0)
-                            ?.optString("text", "")
-                            ?.trim()
-                            ?.removePrefix("```json")
-                            ?.removePrefix("```")
-                            ?.removeSuffix("```")
-                            ?.trim()
-                        if (!txt.isNullOrBlank()) {
-                            return ApiResult(txt, code, "")
-                        }
-                    }
-                    if (code == 401 || code == 403) continue
-                } catch (_: Throwable) {
-                } finally {
-                    try { conn?.disconnect() } catch (_: Throwable) {}
+        fun buildPayload(withSearch: Boolean): String {
+            return JSONObject().apply {
+                put("systemInstruction", JSONObject().apply {
+                    put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
+                })
+                put("contents", JSONArray().put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", userParts)
+                }))
+                if (withSearch) {
+                    put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
                 }
+                put("generationConfig", JSONObject().apply {
+                    put("temperature", if (expectJson) 0.15 else 0.45)
+                    if (expectJson && !withSearch) put("responseMimeType", "application/json")
+                })
+            }.toString()
+        }
+
+        val models = if (enableGoogleSearch) {
+            listOf("gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-flash-lite-latest")
+        } else {
+            listOf("gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-flash-lite-latest")
+        }
+
+        var lastCode = -1
+        val attempts = if (enableGoogleSearch) listOf(true, false) else listOf(false)
+
+        for (useSearch in attempts) {
+            val payload = buildPayload(useSearch)
+            for (model in models) {
+                for (endpoint in buildEndpoints(apiKey, model)) {
+                    var conn: HttpURLConnection? = null
+                    try {
+                        conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            connectTimeout = 14000
+                            readTimeout = 26000
+                            doOutput = true
+                            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                            setRequestProperty("x-goog-api-key", apiKey)
+                        }
+                        conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                        val code = conn.responseCode
+                        lastCode = code
+                        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                        val body = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() } ?: ""
+
+                        if (code in 200..299 && body.isNotBlank()) {
+                            val partsArr = JSONObject(body)
+                                .optJSONArray("candidates")
+                                ?.optJSONObject(0)
+                                ?.optJSONObject("content")
+                                ?.optJSONArray("parts")
+                            val sb = StringBuilder()
+                            if (partsArr != null) {
+                                for (i in 0 until partsArr.length()) {
+                                    val t = partsArr.optJSONObject(i)?.optString("text", "") ?: ""
+                                    if (t.isNotBlank()) sb.append(t)
+                                }
+                            }
+                            val txt = sb.toString().trim()
+                                .removePrefix("```json")
+                                .removePrefix("```")
+                                .removeSuffix("```")
+                                .trim()
+                            if (txt.isNotBlank()) {
+                                return ApiResult(txt, code, "")
+                            }
+                        }
+                        if (code == 401 || code == 403) break
+                    } catch (_: Throwable) {
+                    } finally {
+                        try { conn?.disconnect() } catch (_: Throwable) {}
+                    }
+                }
+                if (lastCode == 401 || lastCode == 403) break
             }
             if (lastCode == 401 || lastCode == 403) break
         }
@@ -160,6 +181,29 @@ object JarvisOnDeviceVisionBrain {
             else -> "On-device Gemini AI error (HTTP $lastCode). Settings mein API key check karo."
         }
         return ApiResult(null, lastCode, errMsg)
+    }
+
+    fun searchLiveInternet(context: Context, query: String): String {
+        val sys = """
+            Tum JARVIS ho, Yogesh ke real-time internet AI assistant (India, Rajasthan default if location not named).
+            Google Search ke fresh results use karke seedha, accurate, aur chhota jawab natural Hinglish (Latin script) mein do (2-3 sentences max).
+            Koi markdown, bullet points, asterisks, ya URLs mat likhna taaki bolne mein bilkul smooth lage.
+        """.trimIndent()
+        val res = callGemini(
+            context = context,
+            systemPrompt = sys,
+            userPrompt = "Live query: $query",
+            screenshotBase64 = null,
+            expectJson = false,
+            enableGoogleSearch = true
+        )
+        return res.text
+            ?.replace("*", "")
+            ?.replace(Regex("""\[[^\]]*\]\([^)]*\)"""), "")
+            ?.replace(Regex("""\s+"""), " ")
+            ?.trim()
+            ?.ifBlank { res.errorMessage }
+            ?: res.errorMessage
     }
 
     private fun compressBitmapToBase64(bmp: Bitmap): String? {
@@ -332,9 +376,7 @@ object JarvisOnDeviceVisionBrain {
     }
 
     /**
-     * Semantic Intent & Multi-Tool Router:
-     * Understands ANY Hindi, Hinglish, Rajasthani-accented Hindi, English, slang,
-     * indirect phrasing, or voice-to-text typos and maps it to JARVIS's real phone tools.
+     * Semantic Intent + Rolling Conversation Context + Live Internet + 30-Tool Router
      */
     fun routeUserCommand(
         context: Context,
@@ -342,45 +384,52 @@ object JarvisOnDeviceVisionBrain {
         currentAppPkg: String,
         memoryNotes: List<String>
     ): Pair<JSONObject?, ApiResult> {
+        val recentHistory = JarvisConversationMemory.buildPromptBlock()
+
         val systemPrompt = """
             You are JARVIS, Yogesh's ultra-smart ON-DEVICE Android AI assistant.
-            The user speaks naturally in Hindi, Hinglish, Rajasthani-Hindi, or English — often casually, indirectly, or with voice-to-text spelling typos (like "mobail", "jarvish", "tamprechar", "klir chat", "saportify").
-            Your #1 job is to understand the TRUE MEANING (semantic intent) regardless of phrasing and pick the exact Android tool(s) to execute it!
+            The user speaks naturally in Hindi, Hinglish, Rajasthani-Hindi, or English — often casually, indirectly, with follow-up pronouns ("isko", "wahi", "usko", "aur short mein"), or with voice-to-text typos.
+            ALWAYS read RECENT_CONVERSATION first so follow-up commands resolve accurately (e.g., if user just played "Kesariya" on Spotify and says "ab yahi YouTube par chalao", output PLAY_MUSIC with platform="youtube", query="Kesariya").
 
-            NEVER reply in CHAT saying "mere paas permission nahi hai", "mujhe jankari nahi hai", or "main ye nahi kar sakta" for ANY phone feature below — ALWAYS return mode="TOOL" (or "MULTI_TOOL" if user asked 2+ actions in one sentence)!
+            NEVER reply in CHAT saying "mere paas permission nahi hai", "mujhe real-time jankari nahi hai", or "main ye nahi kar sakta" — pick the right tool below!
 
-            AVAILABLE TOOLS (use inside "actions" array):
-            1. DEVICE_TEMP: phone/battery heating, temperature, battery % (e.g. "phone aag ki tarah tap raha hai", "kitna garam hai", "battery kitni bachi").
-            2. SCREEN_TIME: today's phone usage hours/minutes/top apps (e.g. "aaj kitna time waste kiya phone pe", "kitni der mobile chalaya", "kaunsa app zyada chala").
+            AVAILABLE TOOLS (inside "actions" array):
+            1. DEVICE_TEMP: phone/battery heating, temperature, battery % (e.g. "phone aag ki tarah tap raha hai").
+            2. SCREEN_TIME: today's phone usage hours/minutes/top apps (e.g. "aaj kitna time barbad kiya phone pe").
             3. GRANT_PERMISSIONS: grant all Shizuku/Android permissions to JARVIS.
-            4. TORCH: flashlight on/off -> {"tool":"TORCH","state":"on|off"} (e.g. "andhera ho gaya light jala", "batti bujha do").
-            5. VOLUME: media volume -> {"tool":"VOLUME","action":"up|down|mute|max|set","value":50} (e.g. "bahut shor hai aawaz kam kar", "chup kara de phone", "full volume kar").
-            6. MEDIA_CONTROL: music/video playback -> {"tool":"MEDIA_CONTROL","action":"pause|play|next|prev"} (e.g. "gaana rok", "agla bajao", "pichhla lagao", "wapas chalao").
-            7. BRIGHTNESS: screen brightness -> {"tool":"BRIGHTNESS","action":"up|down|max|min|set","value":70} (e.g. "dhoop mein dikh nahi raha screen tej kar", "roshni kam kar").
-            8. TOGGLE_SETTING: system modes -> {"tool":"TOGGLE_SETTING","target":"wifi|bluetooth|data|dnd|hotspot|night_light|battery_saver|gaming_mode|deep_doze","state":"on|off"}
-               (Examples: "aankhein dard ho rahi hain raat hai" -> night_light on; "padhna hai disturb mat karna" -> dnd on; "battery mar rahi hai bacha le" -> battery_saver on; "net band kar" -> data off; "game khelna hai boost karo" -> gaming_mode on).
-            9. CACHE_CLEAN: phone slow/lag/hang/junk clean -> {"tool":"CACHE_CLEAN"} (e.g. "phone atak raha hai fast kar do", "kachra saaf kar").
-            10. REFRESH_RATE: display smoothness -> {"tool":"REFRESH_RATE","value":120} (60, 90, or 120; e.g. "screen makkhan smooth kar de" -> 120).
-            11. FONT_SIZE: big or normal text -> {"tool":"FONT_SIZE","state":"big|normal"} (e.g. "akshar dikh nahi rahe bade kar do" -> big).
-            12. SET_ALARM: wake-up alarm -> {"tool":"SET_ALARM","hour":6,"minute":30,"label":"Padhai"} (24-hour format; e.g. "subah saade chhe utha dena" -> hour=6, minute=30; "shaam 5 baje" -> hour=17, minute=0).
-            13. SET_TIMER: countdown timer -> {"tool":"SET_TIMER","seconds":600,"label":"Timer"} (e.g. "10 minute baad bata dena" -> seconds=600).
-            14. PLAY_MUSIC: play song by name or lyrics -> {"tool":"PLAY_MUSIC","platform":"spotify|youtube","query":"exact clean song name + artist"} (default spotify unless user says youtube/video; identify lyrics to exact song name!).
-            15. CAMERA: open camera or take photo/selfie -> {"tool":"CAMERA","capture":true,"front":false,"delay":0} (e.g. "ek mast selfie lele" -> capture=true, front=true; "5 second mein photo khinch" -> capture=true, delay=5; "camera khol" -> capture=false).
-            16. WHATSAPP_CLEAR: clear current WhatsApp chat -> {"tool":"WHATSAPP_CLEAR"} (e.g. "is chat ke saare msg uda de", "chat bilkul saaf kar do", especially when CURRENT_APP is com.whatsapp).
-            17. CALL: phone call a contact via SIM 1 -> {"tool":"CALL","contact":"Papa"} (NOT WhatsApp call).
-            18. CALL_ACTION: incoming/ongoing call -> {"tool":"CALL_ACTION","action":"pick|cut"} (e.g. "phone utha le", "call kaat de").
-            19. OPEN_APP: just open an app -> {"tool":"OPEN_APP","app_name":"Instagram"} (clean English app name).
-            20. VISION_READ: read/explain/solve what is currently on phone screen -> {"tool":"VISION_READ","query":"what user asked about the screen"} (e.g. "screen pe kya likha hai", "ye math question solve karo", "is photo/page ka matlab samjhao").
-            21. MEMORY_SAVE: remember a personal fact/note -> {"tool":"MEMORY_SAVE","text":"clean fact to remember"} (e.g. "yaad rakhna 16 jan ko exam hai").
-            22. REEL_SCROLL: auto scroll reels/shorts -> {"tool":"REEL_SCROLL","state":"on|off"} (e.g. "reels khud upar karte rehna", "auto scroll rok do").
-            23. LOCK_SCREEN: lock/turn off phone screen -> {"tool":"LOCK_SCREEN"} (e.g. "screen band kar de", "phone lock karo").
-            24. AGENT: ANY other on-screen app interaction (searching inside an app, messaging someone inside Instagram/WhatsApp/Telegram, commenting/liking/subscribing, changing an app setting, tapping something on screen) -> {"tool":"AGENT","app_name":"","goal":"clear step-by-step English goal","reply":"short 4-6 word Hinglish start line"}.
-            25. CHAT: ONLY when user wants conversation, knowledge Q&A, study explanation, advice, jokes, or writing (no phone action needed) -> put warm, crisp, natural Hinglish reply (2-3 short sentences, zero markdown/asterisks) in "reply".
+            4. TORCH: {"tool":"TORCH","state":"on|off"} (e.g. "andhera hai light jala").
+            5. VOLUME: {"tool":"VOLUME","action":"up|down|mute|max|set","value":50}.
+            6. MEDIA_CONTROL: {"tool":"MEDIA_CONTROL","action":"pause|play|next|prev"}.
+            7. BRIGHTNESS: {"tool":"BRIGHTNESS","action":"up|down|max|min|set","value":70}.
+            8. TOGGLE_SETTING: {"tool":"TOGGLE_SETTING","target":"wifi|bluetooth|data|dnd|hotspot|night_light|battery_saver|gaming_mode|deep_doze","state":"on|off"}.
+            9. CACHE_CLEAN: {"tool":"CACHE_CLEAN"} (phone slow/hang/junk clean).
+            10. REFRESH_RATE: {"tool":"REFRESH_RATE","value":120} (60, 90, 120).
+            11. FONT_SIZE: {"tool":"FONT_SIZE","state":"big|normal"}.
+            12. SET_ALARM: {"tool":"SET_ALARM","hour":6,"minute":30,"label":"Padhai"} (24-hour format).
+            13. SET_TIMER: {"tool":"SET_TIMER","seconds":600,"label":"Timer"}.
+            14. PLAY_MUSIC: {"tool":"PLAY_MUSIC","platform":"spotify|youtube","query":"exact clean song name + artist"}.
+            15. CAMERA: {"tool":"CAMERA","capture":true,"front":false,"delay":0}.
+            16. WHATSAPP_CLEAR: {"tool":"WHATSAPP_CLEAR"}.
+            17. CALL: {"tool":"CALL","contact":"Papa"} (SIM 1 phone call).
+            18. CALL_ACTION: {"tool":"CALL_ACTION","action":"pick|cut"}.
+            19. OPEN_APP: {"tool":"OPEN_APP","app_name":"Instagram"}.
+            20. VISION_READ: {"tool":"VISION_READ","query":"what user asked about current phone screen"}.
+            21. MEMORY_SAVE: {"tool":"MEMORY_SAVE","text":"fact to remember"}.
+            22. REEL_SCROLL: {"tool":"REEL_SCROLL","state":"on|off"}.
+            23. LOCK_SCREEN: {"tool":"LOCK_SCREEN"}.
+            24. WEB_SEARCH: {"tool":"WEB_SEARCH","query":"clean search query"} -> Use for LIVE/CURRENT internet info: weather/mausam, live cricket/sports scores, today's news, latest exam dates, gold/petrol/stock prices, current events!
+            25. READ_NOTIFS: {"tool":"READ_NOTIFS"} -> Read unread WhatsApp/Telegram/SMS notifications without opening apps.
+            26. NOTIF_REPLY: {"tool":"NOTIF_REPLY","contact":"name","message":"reply text"} -> Silently reply to an unread notification without opening WhatsApp.
+            27. FOCUS_MODE: {"tool":"FOCUS_MODE","state":"on|off","minutes":45} -> Study/focus super mode (freezes distractions + DND + Night Light + timer).
+            28. MORNING_BRIEFING: {"tool":"MORNING_BRIEFING"} -> Full morning briefing (time + battery/temp + live weather/news + unread msgs + notes).
+            29. CONTINUOUS_CHAT: {"tool":"CONTINUOUS_CHAT","state":"on|off"} -> Turn continuous auto-listening conversation mode ON or OFF.
+            30. AGENT: {"tool":"AGENT","app_name":"","goal":"clear step-by-step English goal","reply":"short 4-6 word Hinglish start line"} -> Any other on-screen app interaction.
+            31. CHAT: Normal conversation, timeless study explanations, advice, jokes, follow-ups on study topics -> crisp natural Hinglish reply (2-3 short sentences, zero markdown/asterisks) in "reply".
 
             Return ONLY valid JSON:
             {
               "mode": "TOOL|CHAT",
-              "reply": "optional short Hinglish voice reply (required for CHAT, optional confirmation for TOOL)",
+              "reply": "optional short Hinglish voice reply",
               "actions": [
                 {"tool": "TOOL_NAME", ...params}
               ]
@@ -391,6 +440,10 @@ object JarvisOnDeviceVisionBrain {
             appendLine("CURRENT_APP: ${currentAppPkg.ifBlank { "unknown" }}")
             if (memoryNotes.isNotEmpty()) {
                 appendLine("USER_SAVED_NOTES: ${memoryNotes.takeLast(8).joinToString(" | ")}")
+            }
+            if (recentHistory.isNotBlank()) {
+                appendLine("RECENT_CONVERSATION:")
+                appendLine(recentHistory)
             }
             appendLine("USER_SPOKEN_TEXT: $spokenText")
         }

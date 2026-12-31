@@ -306,6 +306,42 @@ object JarvisBrainExecutor {
                 }
             }
 
+            "WEB_SEARCH" -> {
+                val q = act.optString("query", spokenText).trim().ifBlank { spokenText }
+                onReply(JarvisOnDeviceVisionBrain.searchLiveInternet(appCtx, q))
+            }
+
+            "READ_NOTIFS" -> {
+                onReply(JarvisNextLevelSuite.readUnreadNotifications(appCtx))
+            }
+
+            "NOTIF_REPLY" -> {
+                val c = act.optString("contact", "").trim()
+                val m = act.optString("message", "").trim()
+                onReply(JarvisNextLevelSuite.sendSilentNotificationReply(appCtx, c, m, spokenText))
+            }
+
+            "FOCUS_MODE" -> {
+                val turnOff = act.optString("state", "on").equals("off", ignoreCase = true)
+                val mins = act.optInt("minutes", 45).coerceIn(5, 180)
+                val msg = if (turnOff) JarvisNextLevelSuite.disableFocusMode(appCtx)
+                else JarvisNextLevelSuite.enableFocusMode(appCtx, mins)
+                onReply(msg)
+            }
+
+            "MORNING_BRIEFING" -> {
+                onReply(JarvisNextLevelSuite.buildMorningBriefing(appCtx))
+            }
+
+            "CONTINUOUS_CHAT" -> {
+                val enable = !act.optString("state", "on").equals("off", ignoreCase = true)
+                JarvisContinuousChat.setEnabled(appCtx, enable)
+                onReply(
+                    if (enable) "Continuous mode on kar diya hai Yogesh!"
+                    else "Continuous mode band kar diya hai Yogesh."
+                )
+            }
+
             "AGENT" -> {
                 val appName = act.optString("app_name", "").trim()
                 val goal = act.optString("goal", spokenText).trim().ifBlank { spokenText }

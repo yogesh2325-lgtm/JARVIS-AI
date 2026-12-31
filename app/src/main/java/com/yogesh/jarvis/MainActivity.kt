@@ -614,8 +614,16 @@ fun JarvisMainScreen(
 
     fun processCommand(spokenText: String) {
         val jarvisCtx = com.yogesh.jarvis.features.JarvisCrashGuard.appContext
+        com.yogesh.jarvis.features.JarvisContinuousChat.onUserSpoke(spokenText)
         if (jarvisCtx != null && com.yogesh.jarvis.features.JarvisMasterRouter.tryHandle(jarvisCtx, spokenText) { rMsg ->
-            android.os.Handler(android.os.Looper.getMainLooper()).post { reply(rMsg) }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                reply(rMsg)
+                com.yogesh.jarvis.features.JarvisContinuousChat.scheduleAfterReply(context, rMsg, uiHandler) {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        voiceManager?.startListening()
+                    }
+                }
+            }
         }) return
         val clean = spokenText.trim()
         if (clean.isBlank()) return

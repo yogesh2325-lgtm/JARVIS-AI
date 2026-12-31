@@ -71,7 +71,7 @@ object JarvisDeviceStatsHelper {
         return false
     }
 
-    private fun getMobileTemperatureReport(context: Context): String {
+    fun getMobileTemperatureReport(context: Context): String {
         try {
             val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             if (intent != null) {
@@ -106,7 +106,7 @@ object JarvisDeviceStatsHelper {
         return "Mobile ka temperature sensor abhi read nahi ho paya, ek baar dubara try karo."
     }
 
-    private fun getTodayScreenTimeReport(context: Context): String {
+    fun getTodayScreenTimeReport(context: Context): String {
         val pkg = context.packageName
         val hasShizuku = JarvisShizukuHelper.hasPermission()
 
@@ -198,7 +198,7 @@ object JarvisDeviceStatsHelper {
         return "Screen time padhne ke liye Usage Access band hai aur Shizuku abhi connect nahi hai. Maine Usage Access settings khol di hai — isme JARVIS ko ON kar do, ya Shizuku Start kar do."
     }
 
-    private fun grantAllPermissionsViaShizuku(context: Context): String {
+    fun grantAllPermissionsViaShizuku(context: Context): String {
         if (!JarvisShizukuHelper.hasPermission()) {
             try {
                 val li = context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
