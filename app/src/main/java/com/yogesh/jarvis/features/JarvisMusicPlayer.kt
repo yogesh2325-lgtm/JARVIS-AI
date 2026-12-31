@@ -21,7 +21,7 @@ import java.util.Locale
 import kotlin.math.abs
 
 object JarvisMusicPlayer {
-    private const val MODEL = "gemini-2.5-flash"
+    private const val MODEL = "gemini-3.5-flash-lite"
     private const val SPOTIFY_PKG = "com.spotify.music"
     private const val YOUTUBE_PKG = "com.google.android.youtube"
 
@@ -167,17 +167,10 @@ object JarvisMusicPlayer {
             })
         }.toString()
 
-        val endpoints = if (apiKey.startsWith("AQ.")) {
-            listOf(
-                "https://aiplatform.googleapis.com/v1/publishers/google/models/$MODEL:generateContent?key=$apiKey",
-                "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent?key=$apiKey"
-            )
-        } else {
-            listOf(
-                "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent?key=$apiKey",
-                "https://aiplatform.googleapis.com/v1/publishers/google/models/$MODEL:generateContent?key=$apiKey"
-            )
-        }
+        val endpoints = listOf(
+            "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent?key=$apiKey",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=$apiKey"
+        )
 
         for (endpoint in endpoints) {
             var conn: HttpURLConnection? = null

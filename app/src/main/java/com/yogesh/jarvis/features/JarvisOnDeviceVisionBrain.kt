@@ -61,12 +61,10 @@ object JarvisOnDeviceVisionBrain {
     }
 
     private fun buildEndpoints(apiKey: String, model: String): List<String> {
-        return if (apiKey.startsWith("AQ.")) {
-            listOf(
-                "https://aiplatform.googleapis.com/v1/publishers/google/models/$model:generateContent?key=$apiKey",
-                "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-            )
-        } else {
+        return listOf(
+            "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+        )
+    } else {
             listOf(
                 "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey",
                 "https://aiplatform.googleapis.com/v1/publishers/google/models/$model:generateContent?key=$apiKey"
@@ -116,7 +114,7 @@ object JarvisOnDeviceVisionBrain {
             })
         }.toString()
 
-        val models = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite")
+        val models = listOf("gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-flash-lite-latest")
         var lastCode = -1
 
         for (model in models) {
@@ -129,6 +127,7 @@ object JarvisOnDeviceVisionBrain {
                         readTimeout = 26000
                         doOutput = true
                         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                        setRequestProperty("x-goog-api-key", apiKey)
                     }
                     conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
                     val code = conn.responseCode

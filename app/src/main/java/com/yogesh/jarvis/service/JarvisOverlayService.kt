@@ -550,7 +550,7 @@ class JarvisOverlayService : Service() {
 
         val prefs = getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE)
         val apiKey = prefs.getString("gemini_api_key", "") ?: ""
-        val model = prefs.getString("gemini_model", "gemini-2.5-flash") ?: "gemini-2.5-flash"
+        val model = prefs.getString("gemini_model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
 
         val q = spokenText.lowercase().trim()
         if (apiKey.isBlank()) {
@@ -600,7 +600,7 @@ class JarvisOverlayService : Service() {
         val hands = JarvisHandsService.instance
         val prefs = getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE)
         val apiKey = prefs.getString("gemini_api_key", "") ?: ""
-        val model = prefs.getString("gemini_model", "gemini-2.5-flash") ?: "gemini-2.5-flash"
+        val model = prefs.getString("gemini_model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
         val autoSendWa = prefs.getBoolean("auto_send_wa", true)
 
         when (res.action) {
@@ -887,7 +887,7 @@ class JarvisOverlayService : Service() {
 
         val prefs = getSharedPreferences("jarvis_ultra_prefs", Context.MODE_PRIVATE)
         val apiKey = prefs.getString("gemini_api_key", "") ?: ""
-        val model = prefs.getString("gemini_model", "gemini-2.5-flash") ?: "gemini-2.5-flash"
+        val model = prefs.getString("gemini_model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
         val visionEnabled = prefs.getBoolean("vision_agent_enabled", true)
 
         val curPkg = hands.getCurrentAppPackage()

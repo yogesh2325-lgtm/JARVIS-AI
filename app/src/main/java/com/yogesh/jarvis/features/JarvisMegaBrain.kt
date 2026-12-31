@@ -19,7 +19,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 object JarvisMegaBrain {
-    private const val MODEL = "gemini-2.5-flash"
+    private const val MODEL = "gemini-3.5-flash-lite"
     private const val MEM_PREFS = "jarvis_memory_vault"
     private const val KEY_NOTES = "saved_notes_json"
     private const val KEY_FROZEN = "frozen_packages_csv"
@@ -611,17 +611,10 @@ object JarvisMegaBrain {
             })
         }.toString()
 
-        val endpoints = if (apiKey.startsWith("AQ.")) {
-            listOf(
-                "https://aiplatform.googleapis.com/v1/publishers/google/models/$MODEL:generateContent?key=$apiKey",
-                "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent?key=$apiKey"
-            )
-        } else {
-            listOf(
-                "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent?key=$apiKey",
-                "https://aiplatform.googleapis.com/v1/publishers/google/models/$MODEL:generateContent?key=$apiKey"
-            )
-        }
+        val endpoints = listOf(
+            "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent?key=$apiKey",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=$apiKey"
+        )
 
         for (endpoint in endpoints) {
             var conn: HttpURLConnection? = null

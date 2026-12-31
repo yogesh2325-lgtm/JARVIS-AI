@@ -14,7 +14,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object JarvisShizukuVision {
-    private const val MODEL = "gemini-2.5-flash"
+    private const val MODEL = "gemini-3.5-flash-lite"
 
     private fun resolveApiKey(context: Context?): String {
         if (context != null) {
@@ -71,17 +71,10 @@ object JarvisShizukuVision {
             })
         }.toString()
 
-        val endpoints = if (apiKey.startsWith("AQ.")) {
-            listOf(
-                "https://aiplatform.googleapis.com/v1/publishers/google/models/$MODEL:generateContent?key=$apiKey",
-                "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent?key=$apiKey"
-            )
-        } else {
-            listOf(
-                "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent?key=$apiKey",
-                "https://aiplatform.googleapis.com/v1/publishers/google/models/$MODEL:generateContent?key=$apiKey"
-            )
-        }
+        val endpoints = listOf(
+            "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent?key=$apiKey",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=$apiKey"
+        )
 
         for (endpoint in endpoints) {
             var conn: HttpURLConnection? = null
