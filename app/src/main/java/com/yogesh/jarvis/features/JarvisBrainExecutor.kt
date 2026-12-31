@@ -67,7 +67,10 @@ object JarvisBrainExecutor {
 
                     "CALL" -> {
                         val target = contact.ifBlank {
-                            spokenText.replace(Regex("(?i)\b(jarvis|sim\s*1|se|ko|call|karo|lagao|phone)\b"), " ").trim()
+                            spokenText.replace(
+                                Regex("""(?i)\b(jarvis|sim\s*1|se|ko|call|karo|lagao|phone)\b"""),
+                                " "
+                            ).trim()
                         }
                         val found = JarvisCallAssistant.findContactByName(appCtx, target)
                         if (found != null) {
