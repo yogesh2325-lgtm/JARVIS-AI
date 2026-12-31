@@ -17,6 +17,7 @@ object JarvisMasterRouter {
 
             // 1. Instant Zero-Latency Local Controls (Stop Agent / Missed Call Reply / Diagnostics)
             if (JarvisUniversalAgent.handleStopIfRunning(q, onReply)) return true
+            if (JarvisDeviceStatsHelper.tryHandle(context, raw, onReply)) return true
             if (JarvisCameraHelper.tryHandleOffline(context, raw, onReply)) return true
             if (JarvisWhatsAppLocalActions.tryHandle(context, raw, onReply)) return true
             if (JarvisShizukuCommands.tryHandle(context, q, onReply)) return true

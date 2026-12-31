@@ -748,6 +748,24 @@ fun JarvisMainScreen(
                 "Hey " + u + ", sab badhiya? Padhai, masti ya phone ka koi kaam karwana hai?"
             )
             reply(lines.random())
+            // PROACTIVE_AUTO_LISTEN_V14: Wait for ElevenLabs/TTS voice to finish, then auto-open mic
+            Thread {
+                try {
+                    val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                    Thread.sleep(2600L)
+                    var waited = 0
+                    while (am?.isMusicActive == true && waited < 5400) {
+                        Thread.sleep(300L)
+                        waited += 300
+                    }
+                    Thread.sleep(350L)
+                    if (com.yogesh.jarvis.features.JarvisMasterControl.isEnabled(context) &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        uiHandler.post { voiceManager?.startListening() }
+                    }
+                } catch (_: Throwable) {}
+            }.start()
         }
     }
     LaunchedEffect(Unit) {

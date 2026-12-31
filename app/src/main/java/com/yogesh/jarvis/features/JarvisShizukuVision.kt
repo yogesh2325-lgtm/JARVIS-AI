@@ -19,9 +19,11 @@ object JarvisShizukuVision {
     private fun resolveApiKey(context: Context?): String {
         if (context != null) {
             try {
-                val sp = context.getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
-                val v = sp.getString("gemini_api_key", "")?.trim() ?: ""
-                if (v.isNotEmpty()) return v
+                for (prefName in listOf("jarvis_ultra_prefs", "jarvis_prefs")) {
+                    val sp = context.getSharedPreferences(prefName, Context.MODE_PRIVATE)
+                    val v = sp.getString("gemini_api_key", "")?.trim() ?: ""
+                    if (v.isNotEmpty()) return v
+                }
             } catch (_: Throwable) {}
             try {
                 val resId = context.resources.getIdentifier("jarvis_vision_key", "string", context.packageName)
