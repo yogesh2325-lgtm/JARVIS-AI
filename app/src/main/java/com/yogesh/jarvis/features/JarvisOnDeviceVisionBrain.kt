@@ -31,13 +31,13 @@ object JarvisOnDeviceVisionBrain {
 
     fun resolveApiKey(context: Context?): String {
         if (context != null) {
-            try {
-                for (prefName in listOf("jarvis_ultra_prefs", "jarvis_prefs")) {
+            for (prefName in listOf("jarvis_ultra_prefs", "jarvis_prefs")) {
+                try {
                     val sp = context.getSharedPreferences(prefName, Context.MODE_PRIVATE)
                     val v = sp.getString("gemini_api_key", "")?.trim() ?: ""
                     if (v.isNotEmpty()) return v
-                }
-            } catch (_: Throwable) {}
+                } catch (_: Throwable) {}
+            }
             for (path in listOf("/sdcard/jarvis_key.txt", "/sdcard/Download/jarvis_key.txt")) {
                 try {
                     val f = File(path)
@@ -144,9 +144,7 @@ object JarvisOnDeviceVisionBrain {
                             return ApiResult(txt, code, "")
                         }
                     }
-                    if (code == 401 || code == 403) {
-                        continue
-                    }
+                    if (code == 401 || code == 403) continue
                 } catch (_: Throwable) {
                 } finally {
                     try { conn?.disconnect() } catch (_: Throwable) {}
@@ -243,6 +241,18 @@ object JarvisOnDeviceVisionBrain {
         return null
     }
 
+    fun analyzeCurrentScreen(context: Context, svc: JarvisHandsService?, userQuestion: String): String {
+        val shotB64 = captureScreenBase64(svc)
+            ?: return "Screen capture nahi ho paya Yogesh — Shizuku ya JARVIS Hands (Accessibility) ON rakho."
+        val sys = """
+            Tum JARVIS ho, Yogesh ke friendly aur smart Hinglish voice assistant.
+            Phone screenshot dekh kar seedha, clear, natural Hinglish mein chhota jawab do (2-4 sentences, koi markdown/stars/bullets nahi).
+            Agar screen par koi exam question ya math/science problem hai toh uska sahi jawab aur simple explanation do.
+        """.trimIndent()
+        val res = callGemini(context, sys, "User ka sawal: $userQuestion", shotB64, expectJson = false)
+        return res.text?.replace("*", "")?.trim()?.ifBlank { res.errorMessage } ?: res.errorMessage
+    }
+
     fun decideAgentStep(
         context: Context,
         svc: JarvisHandsService?,
@@ -300,7 +310,7 @@ object JarvisOnDeviceVisionBrain {
             }
         }
 
-        val jsonStr = Regex("\\{[\\s\\S]*\\}").find(res.text)?.value ?: res.text
+        val jsonStr = Regex("""\{[\s\S]*\}""").find(res.text)?.value ?: res.text
         return try {
             val obj = JSONObject(jsonStr)
             val xp = obj.optDouble("xPercent", -1.0)
@@ -321,6 +331,11 @@ object JarvisOnDeviceVisionBrain {
         }
     }
 
+    /**
+     * Semantic Intent & Multi-Tool Router:
+     * Understands ANY Hindi, Hinglish, Rajasthani-accented Hindi, English, slang,
+     * indirect phrasing, or voice-to-text typos and maps it to JARVIS's real phone tools.
+     */
     fun routeUserCommand(
         context: Context,
         spokenText: String,
@@ -328,36 +343,62 @@ object JarvisOnDeviceVisionBrain {
         memoryNotes: List<String>
     ): Pair<JSONObject?, ApiResult> {
         val systemPrompt = """
-            You are JARVIS, Yogesh's fast, natural Hinglish Android AI assistant (on-device).
-            Decide whether the user's request is:
-            - "CHAT": normal conversation, Q&A, study help, advice, jokes, translation, writing. Put a crisp, natural Hinglish voice reply (2-3 short sentences, zero markdown/asterisks) in "reply".
-            - "AGENT": ANY action inside apps or on the phone screen (e.g. searching/commenting/liking on Instagram/YouTube/Chrome, sending a message inside an open app, changing a setting inside an app, scrolling/tapping/deleting/subscribing, posting, booking, clicking something on screen). Put the target English app name (or "" if current screen) in "app_name", exact clear step goal in "goal", and a short 4-6 word Hinglish start message in "reply".
-            - "OPEN_APP": user ONLY wants to open an app. Put app name in "app_name" and confirmation in "reply".
-            - "CALL": user wants to phone call a contact via SIM 1 (not WhatsApp). Put contact name in "contact" and confirmation in "reply".
-            - "CAMERA": user wants to open camera or click a photo/selfie.
+            You are JARVIS, Yogesh's ultra-smart ON-DEVICE Android AI assistant.
+            The user speaks naturally in Hindi, Hinglish, Rajasthani-Hindi, or English — often casually, indirectly, or with voice-to-text spelling typos (like "mobail", "jarvish", "tamprechar", "klir chat", "saportify").
+            Your #1 job is to understand the TRUE MEANING (semantic intent) regardless of phrasing and pick the exact Android tool(s) to execute it!
+
+            NEVER reply in CHAT saying "mere paas permission nahi hai", "mujhe jankari nahi hai", or "main ye nahi kar sakta" for ANY phone feature below — ALWAYS return mode="TOOL" (or "MULTI_TOOL" if user asked 2+ actions in one sentence)!
+
+            AVAILABLE TOOLS (use inside "actions" array):
+            1. DEVICE_TEMP: phone/battery heating, temperature, battery % (e.g. "phone aag ki tarah tap raha hai", "kitna garam hai", "battery kitni bachi").
+            2. SCREEN_TIME: today's phone usage hours/minutes/top apps (e.g. "aaj kitna time waste kiya phone pe", "kitni der mobile chalaya", "kaunsa app zyada chala").
+            3. GRANT_PERMISSIONS: grant all Shizuku/Android permissions to JARVIS.
+            4. TORCH: flashlight on/off -> {"tool":"TORCH","state":"on|off"} (e.g. "andhera ho gaya light jala", "batti bujha do").
+            5. VOLUME: media volume -> {"tool":"VOLUME","action":"up|down|mute|max|set","value":50} (e.g. "bahut shor hai aawaz kam kar", "chup kara de phone", "full volume kar").
+            6. MEDIA_CONTROL: music/video playback -> {"tool":"MEDIA_CONTROL","action":"pause|play|next|prev"} (e.g. "gaana rok", "agla bajao", "pichhla lagao", "wapas chalao").
+            7. BRIGHTNESS: screen brightness -> {"tool":"BRIGHTNESS","action":"up|down|max|min|set","value":70} (e.g. "dhoop mein dikh nahi raha screen tej kar", "roshni kam kar").
+            8. TOGGLE_SETTING: system modes -> {"tool":"TOGGLE_SETTING","target":"wifi|bluetooth|data|dnd|hotspot|night_light|battery_saver|gaming_mode|deep_doze","state":"on|off"}
+               (Examples: "aankhein dard ho rahi hain raat hai" -> night_light on; "padhna hai disturb mat karna" -> dnd on; "battery mar rahi hai bacha le" -> battery_saver on; "net band kar" -> data off; "game khelna hai boost karo" -> gaming_mode on).
+            9. CACHE_CLEAN: phone slow/lag/hang/junk clean -> {"tool":"CACHE_CLEAN"} (e.g. "phone atak raha hai fast kar do", "kachra saaf kar").
+            10. REFRESH_RATE: display smoothness -> {"tool":"REFRESH_RATE","value":120} (60, 90, or 120; e.g. "screen makkhan smooth kar de" -> 120).
+            11. FONT_SIZE: big or normal text -> {"tool":"FONT_SIZE","state":"big|normal"} (e.g. "akshar dikh nahi rahe bade kar do" -> big).
+            12. SET_ALARM: wake-up alarm -> {"tool":"SET_ALARM","hour":6,"minute":30,"label":"Padhai"} (24-hour format; e.g. "subah saade chhe utha dena" -> hour=6, minute=30; "shaam 5 baje" -> hour=17, minute=0).
+            13. SET_TIMER: countdown timer -> {"tool":"SET_TIMER","seconds":600,"label":"Timer"} (e.g. "10 minute baad bata dena" -> seconds=600).
+            14. PLAY_MUSIC: play song by name or lyrics -> {"tool":"PLAY_MUSIC","platform":"spotify|youtube","query":"exact clean song name + artist"} (default spotify unless user says youtube/video; identify lyrics to exact song name!).
+            15. CAMERA: open camera or take photo/selfie -> {"tool":"CAMERA","capture":true,"front":false,"delay":0} (e.g. "ek mast selfie lele" -> capture=true, front=true; "5 second mein photo khinch" -> capture=true, delay=5; "camera khol" -> capture=false).
+            16. WHATSAPP_CLEAR: clear current WhatsApp chat -> {"tool":"WHATSAPP_CLEAR"} (e.g. "is chat ke saare msg uda de", "chat bilkul saaf kar do", especially when CURRENT_APP is com.whatsapp).
+            17. CALL: phone call a contact via SIM 1 -> {"tool":"CALL","contact":"Papa"} (NOT WhatsApp call).
+            18. CALL_ACTION: incoming/ongoing call -> {"tool":"CALL_ACTION","action":"pick|cut"} (e.g. "phone utha le", "call kaat de").
+            19. OPEN_APP: just open an app -> {"tool":"OPEN_APP","app_name":"Instagram"} (clean English app name).
+            20. VISION_READ: read/explain/solve what is currently on phone screen -> {"tool":"VISION_READ","query":"what user asked about the screen"} (e.g. "screen pe kya likha hai", "ye math question solve karo", "is photo/page ka matlab samjhao").
+            21. MEMORY_SAVE: remember a personal fact/note -> {"tool":"MEMORY_SAVE","text":"clean fact to remember"} (e.g. "yaad rakhna 16 jan ko exam hai").
+            22. REEL_SCROLL: auto scroll reels/shorts -> {"tool":"REEL_SCROLL","state":"on|off"} (e.g. "reels khud upar karte rehna", "auto scroll rok do").
+            23. LOCK_SCREEN: lock/turn off phone screen -> {"tool":"LOCK_SCREEN"} (e.g. "screen band kar de", "phone lock karo").
+            24. AGENT: ANY other on-screen app interaction (searching inside an app, messaging someone inside Instagram/WhatsApp/Telegram, commenting/liking/subscribing, changing an app setting, tapping something on screen) -> {"tool":"AGENT","app_name":"","goal":"clear step-by-step English goal","reply":"short 4-6 word Hinglish start line"}.
+            25. CHAT: ONLY when user wants conversation, knowledge Q&A, study explanation, advice, jokes, or writing (no phone action needed) -> put warm, crisp, natural Hinglish reply (2-3 short sentences, zero markdown/asterisks) in "reply".
 
             Return ONLY valid JSON:
             {
-              "mode": "CHAT|AGENT|OPEN_APP|CALL|CAMERA",
-              "reply": "short natural Hinglish response",
-              "app_name": "",
-              "goal": "",
-              "contact": ""
+              "mode": "TOOL|CHAT",
+              "reply": "optional short Hinglish voice reply (required for CHAT, optional confirmation for TOOL)",
+              "actions": [
+                {"tool": "TOOL_NAME", ...params}
+              ]
             }
         """.trimIndent()
 
         val userPrompt = buildString {
             appendLine("CURRENT_APP: ${currentAppPkg.ifBlank { "unknown" }}")
             if (memoryNotes.isNotEmpty()) {
-                appendLine("USER_SAVED_NOTES: ${memoryNotes.takeLast(6).joinToString(" | ")}")
+                appendLine("USER_SAVED_NOTES: ${memoryNotes.takeLast(8).joinToString(" | ")}")
             }
-            appendLine("USER_COMMAND: $spokenText")
+            appendLine("USER_SPOKEN_TEXT: $spokenText")
         }
 
         val res = callGemini(context, systemPrompt, userPrompt, screenshotBase64 = null, expectJson = true)
         if (res.text.isNullOrBlank()) return null to res
 
-        val jsonStr = Regex("\\{[\\s\\S]*\\}").find(res.text)?.value ?: res.text
+        val jsonStr = Regex("""\{[\s\S]*\}""").find(res.text)?.value ?: res.text
         return try {
             JSONObject(jsonStr) to res
         } catch (_: Throwable) {
