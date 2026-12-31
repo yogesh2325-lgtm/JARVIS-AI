@@ -17,7 +17,6 @@ import java.io.File
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -32,13 +31,11 @@ object JarvisOnDeviceVisionBrain {
 
     fun resolveApiKey(context: Context?): String {
         if (context != null) {
-            // 1. Highest priority: User-saved key in JARVIS Settings
             try {
                 val sp = context.getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
                 val v = sp.getString("gemini_api_key", "")?.trim() ?: ""
                 if (v.isNotEmpty()) return v
             } catch (_: Throwable) {}
-            // 2. Local file override (optional)
             for (path in listOf("/sdcard/jarvis_key.txt", "/sdcard/Download/jarvis_key.txt")) {
                 try {
                     val f = File(path)
@@ -48,7 +45,6 @@ object JarvisOnDeviceVisionBrain {
                     }
                 } catch (_: Throwable) {}
             }
-            // 3. Build-time injected key fallback
             try {
                 val resId = context.resources.getIdentifier("jarvis_vision_key", "string", context.packageName)
                 if (resId != 0) {
@@ -64,12 +60,6 @@ object JarvisOnDeviceVisionBrain {
         return listOf(
             "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
         )
-    } else {
-            listOf(
-                "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey",
-                "https://aiplatform.googleapis.com/v1/publishers/google/models/$model:generateContent?key=$apiKey"
-            )
-        }
     }
 
     private fun callGemini(
@@ -153,7 +143,6 @@ object JarvisOnDeviceVisionBrain {
                         }
                     }
                     if (code == 401 || code == 403) {
-                        // Try secondary endpoint once, otherwise fail fast with clear key message
                         continue
                     }
                 } catch (_: Throwable) {
@@ -165,7 +154,7 @@ object JarvisOnDeviceVisionBrain {
         }
 
         val errMsg = when (lastCode) {
-            401, 403 -> "Gemini API key blocked ya invalid hai (HTTP $lastCode). Chrome mein [aistudio.google.com/apikey](https://aistudio.google.com/apikey) se free AIzaSy key bana kar JARVIS Settings mein save karo."
+            401, 403 -> "Gemini API key blocked ya invalid hai (HTTP $lastCode). Google AI Studio se nayi key bana kar JARVIS Settings mein save karo."
             429 -> "Gemini API ki rate limit full ho gayi hai (HTTP 429), 30 second baad dubara bolo."
             -1 -> "Internet connection nahi mil raha — Wi-Fi ya mobile data check karo."
             else -> "On-device Gemini AI error (HTTP $lastCode). Settings mein API key check karo."
@@ -193,7 +182,6 @@ object JarvisOnDeviceVisionBrain {
     }
 
     fun captureScreenBase64(svc: JarvisHandsService?): String? {
-        // 1. Primary: Shizuku screencap (fastest & reliable across all apps)
         if (JarvisShizukuHelper.hasPermission()) {
             try {
                 val png = JarvisShizukuHelper.captureScreenPngBytes()
@@ -208,7 +196,6 @@ object JarvisOnDeviceVisionBrain {
             } catch (_: Throwable) {}
         }
 
-        // 2. Fallback: Android 11+ Accessibility takeScreenshot (works even without Shizuku)
         if (svc != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val latch = CountDownLatch(1)
             var captured: Bitmap? = null
@@ -254,10 +241,6 @@ object JarvisOnDeviceVisionBrain {
         return null
     }
 
-    /**
-     * On-Device Vision Agent Step Decider (replaces Render cloud askCloudAgent).
-     * Returns JSONObject matching JarvisUniversalAgent's exact contract.
-     */
     fun decideAgentStep(
         context: Context,
         svc: JarvisHandsService?,
@@ -336,9 +319,6 @@ object JarvisOnDeviceVisionBrain {
         }
     }
 
-    /**
-     * On-Device Brain Intent Router (replaces Render cloud brain orchestrator).
-     */
     fun routeUserCommand(
         context: Context,
         spokenText: String,
