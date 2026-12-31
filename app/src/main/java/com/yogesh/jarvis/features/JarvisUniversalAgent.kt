@@ -116,16 +116,20 @@ object JarvisUniversalAgent {
                 Thread.sleep(750)
             }
 
-            if (items.isEmpty()) {
-                history.add("Step $step: Screen empty/loading")
-                Thread.sleep(1200)
-                continue
+            if (items.isEmpty() && step == 1) {
+                history.add("Step $step: Waiting for screen load")
+                Thread.sleep(900)
+                items = captureScreenItems(svc)
             }
 
-            val screenSummary = buildScreenPrompt(curPkg, items)
-            val decision = askCloudAgent(goal, curPkg, screenSummary, history)
+            val screenSummary = if (items.isEmpty()) {
+                "(No accessibility nodes visible — inspect the attached screenshot and return TAP with xPercent/yPercent)"
+            } else {
+                buildScreenPrompt(curPkg, items)
+            }
+            val decision = JarvisOnDeviceVisionBrain.decideAgentStep(context, svc, goal, curPkg, screenSummary, history)
             if (decision == null) {
-                onReply("Cloud AI server abhi slow hai Yogesh — 10 second baad dobara bolo.")
+                onReply("On-device Vision AI se jawab nahi mila Yogesh — internet aur Settings mein Gemini API key check karo.")
                 return
             }
 
@@ -169,7 +173,7 @@ object JarvisUniversalAgent {
                         val rx = decision.optInt("x", -1)
                         val ry = decision.optInt("y", -1)
                         if (rx > 0 && ry > 0) {
-                            tapPoint(svc, rx.toFloat(), ry.toFloat())
+                            if (!JarvisShizukuHelper.tap(rx, ry)) tapPoint(svc, rx.toFloat(), ry.toFloat())
                             history.add("Step $step: TAP ($rx,$ry)")
                         } else {
                             history.add("Step $step: TAP invalid index $idx")
