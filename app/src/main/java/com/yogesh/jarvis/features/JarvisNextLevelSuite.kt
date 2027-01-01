@@ -241,7 +241,7 @@ object JarvisNextLevelSuite {
 
     private fun fetchActiveMessagesViaShizuku(): List<String> {
         val dump = JarvisShizukuHelper.exec(
-            "dumpsys notification --noredact 2>/dev/null | grep -E 'pkg=|android\\.title=|android\\.text=' | head -n 140"
+            "dumpsys notification --noredact 2>/dev/null | grep -E 'pkg=|android[.]title=|android[.]text=' | head -n 140"
         ) ?: return emptyList()
 
         val results = mutableListOf<String>()

@@ -10,14 +10,14 @@ import java.util.Locale
 object JarvisMasterRouter {
 
     fun tryHandle(context: Context, spokenText: String, onReply: (String) -> Unit): Boolean {
+        val trackedReply: (String) -> Unit = { msg ->
+            JarvisConversationMemory.recordTurn(spokenText.trim(), msg)
+            onReply(msg)
+        }
         return try {
             val raw = spokenText.trim()
             if (raw.isEmpty()) return false
             val q = raw.lowercase(Locale.ROOT)
-            val trackedReply: (String) -> Unit = { msg ->
-                JarvisConversationMemory.recordTurn(raw, msg)
-                onReply(msg)
-            }
 
             // 1. Instant Zero-Latency Local Controls (Stop Agent / Missed Call Reply / Diagnostics)
             if (JarvisUniversalAgent.handleStopIfRunning(q, trackedReply)) return true
