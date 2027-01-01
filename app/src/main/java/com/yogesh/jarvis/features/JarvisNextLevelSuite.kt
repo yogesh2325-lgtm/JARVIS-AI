@@ -69,7 +69,7 @@ object JarvisNextLevelSuite {
         // 4. Focus Mode ON / OFF
         if (hasAny(q, "focus mode", "study mode", "padhai mode", "फोकस मोड", "पढ़ाई मोड")) {
             val turnOff = hasAny(q, "off", "band", "disable", "stop", "khatam", "hatao", "बंद")
-            val minMatch = Regex("""(\d+)\s*(?:min|minute|minutes|मिनट)""").find(q)
+            val minMatch = Regex("([0-9]+)[ ]*(?:min|minute|minutes|मिनट)").find(q)
             val mins = (minMatch?.groupValues?.get(1)?.toIntOrNull() ?: 45).coerceIn(5, 180)
             Thread {
                 val msg = if (turnOff) disableFocusMode(context.applicationContext)
@@ -126,7 +126,6 @@ object JarvisNextLevelSuite {
             )
         }
 
-        // Start study timer via Android Clock
         try {
             val timerIntent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
                 putExtra(AlarmClock.EXTRA_LENGTH, studyMinutes * 60)
@@ -138,7 +137,7 @@ object JarvisNextLevelSuite {
         } catch (_: Throwable) {}
 
         return if (hasShizuku) {
-            "Focus Mode ON! DND aur Night Light chalu hai, ${frozenNow.size} distraction apps freeze kar diye hain aur$studyMinutes minute ka study timer laga diya hai. Khatam hone par 'focus mode off' bol dena."
+            "Focus Mode ON! DND aur Night Light chalu hai, ${frozenNow.size} distraction apps freeze kar diye hain aur $studyMinutes minute ka study timer laga diya hai. Khatam hone par 'focus mode off' bol dena."
         } else {
             "$studyMinutes minute ka Focus study timer chalu kar diya hai. Distraction apps freeze aur DND ke liye Shizuku Start rakho."
         }
@@ -172,7 +171,7 @@ object JarvisNextLevelSuite {
             return "Abhi koi naya unread WhatsApp ya SMS message nahi hai Yogesh."
         }
         val summary = items.take(4).joinToString(". ")
-        return "Tumhare ${items.size} unread messages hain:$summary. Kisi ko bina app khole reply karna ho toh naam aur message bol do."
+        return "Tumhare ${items.size} unread messages hain: $summary. Kisi ko bina app khole reply karna ho toh naam aur message bol do."
     }
 
     fun sendSilentNotificationReply(context: Context, contact: String, message: String, rawQuery: String): String {
@@ -184,7 +183,7 @@ object JarvisNextLevelSuite {
         if (!direct.isNullOrBlank()) return direct
 
         if (contact.isNotBlank() && message.isNotBlank()) {
-            val synthetic = "$contact ko reply karo$message"
+            val synthetic = "$contact ko reply karo $message"
             val retry = try {
                 JarvisNotificationReplyManager.tryHandleReplyVoice(context, synthetic)
             } catch (_: Throwable) {
@@ -200,11 +199,9 @@ object JarvisNextLevelSuite {
         val timeStr = SimpleDateFormat("EEEE, hh:mm a", Locale.US).format(Date())
         parts.add("Aaj $timeStr hai.")
 
-        // 1. Battery & Temp
         val tempRep = JarvisDeviceStatsHelper.getMobileTemperatureReport(context)
         if (tempRep.isNotBlank()) parts.add(tempRep)
 
-        // 2. Live Weather & 1 India News Headline via Google Search Grounding
         val liveUpdate = JarvisOnDeviceVisionBrain.searchLiveInternet(
             context,
             "Current weather in Rajasthan India today and 1 most important India news headline today in 2 very short Hinglish sentences"
@@ -213,7 +210,6 @@ object JarvisNextLevelSuite {
             parts.add(liveUpdate)
         }
 
-        // 3. Unread Notifications
         if (JarvisShizukuHelper.hasPermission()) {
             val msgs = fetchActiveMessagesViaShizuku()
             if (msgs.isNotEmpty()) {
@@ -223,7 +219,6 @@ object JarvisNextLevelSuite {
             }
         }
 
-        // 4. Saved Memory Notes
         try {
             val raw = context.getSharedPreferences("jarvis_memory_vault", Context.MODE_PRIVATE)
                 .getString("saved_notes_json", "[]") ?: "[]"
@@ -252,7 +247,7 @@ object JarvisNextLevelSuite {
         for (rawLine in dump.lines()) {
             val line = rawLine.trim()
             if (line.contains("pkg=")) {
-                curPkg = Regex("""pkg=([a-zA-Z0-9._]+)""").find(line)?.groupValues?.getOrNull(1) ?: ""
+                curPkg = Regex("pkg=([a-zA-Z0-9._]+)").find(line)?.groupValues?.getOrNull(1) ?: ""
                 curTitle = ""
                 continue
             }
@@ -268,8 +263,8 @@ object JarvisNextLevelSuite {
                     low.contains("messages from") || low.contains("whatsapp web") ||
                     curTitle.equals("WhatsApp", ignoreCase = true)
                 if (!skip) {
-                    val entry = "$appLabel par $curTitle ne likha:${text.take(70)}"
-                    if (seen.add("$curPkg|$curTitle\vert{}$text")) {
+                    val entry = "$appLabel par $curTitle ne likha: ${text.take(70)}"
+                    if (seen.add("$curPkg|$curTitle|$text")) {
                         results.add(entry)
                     }
                 }
